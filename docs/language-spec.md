@@ -538,6 +538,8 @@ The `submit_time` field (whole seconds) is the job's recorded submission time, u
 ### 10.4 Restart
 Restart is **mtime-based**, make-style: an output is rebuilt if it is missing or older than any input. The `-force` option rebuilds every target in the goal graph regardless. There are no "restart modes." The performance win at scale is a **run-scoped stat cache**: within one invocation each path is `stat`-ed once and reused (e.g. a shared `ref.fa` referenced by every sample's target is stat-ed once, not per target).
 
+When timestamps can't be trusted (data restored from an archive, files copied without preserving mtimes, clock skew across hosts on a shared filesystem), `-ignore-mtime` (or `cgp.ignore_mtime = true` in the script or a config layer) switches staleness to **existence only**: the output-older-than-input comparison is skipped. A job still runs when any of its non-temp outputs is missing, or when an upstream job will run (that cascade is kept, so rebuilding a deleted intermediate still reruns everything downstream of it). Temp-output look-through and ledger dependency wiring are unchanged. `-force` takes precedence. The setting can only turn the mode on; a config value can't switch off `-ignore-mtime` given on the command line.
+
 Because staleness is mtime-based and cgpipe tracks ownership, **not** job success (only the scheduler knows that), a job killed mid-write can leave a half-written output that looks current and is skipped on restart. The recommended user-level guard is to write atomically — emit to a temp path and `mv` into place only on success (`cmd > ${output}.tmp && mv ${output}.tmp ${output}`) — so the final filename never exists in a partial state. This is an idiom, not a built-in: correctness depends on the temp and final paths sharing a filesystem and on a partial write being meaningful for the format, neither of which cgpipe can assume generically.
 
 ### 10.5 Cross-run and cross-stage reuse
@@ -584,6 +586,7 @@ The configuration namespace is `cgp.*`. User-scoped state lives under a single r
 | `cgp.runner.<name>.global_hold` | Submit every job held until the pipeline submits cleanly, then release (off by default) |
 | `cgp.runner.sge.parallelenv` | SGE parallel-environment name for `-pe <pe> <procs>` when `procs > 1` |
 | `cgp.runner.shell.autoexec` | Shell runner: execute the assembled script instead of emitting it (default off) |
+| `cgp.ignore_mtime` | Existence-only staleness, like `-ignore-mtime` ([§10.4](#104-restart)); default off |
 | `cgp.shell` | Default shell for rendered bodies |
 | `cgp.dryrun` | Set by `-dr` / `CGP_DRYRUN` |
 | `cgp.container.engine` | `docker`, `singularity`/`apptainer`; unset disables container wrapping |
@@ -780,6 +783,7 @@ The default runner is `shell`, which **assembles the stale targets into one runn
 | `-h`, `--help` | Help. With a pipeline file (in any position), prints that script's help text ([§1.3](#13-comments-and-help-text)); with no file, prints cgpipe's own help. (`--help=value` is still an ordinary script variable.) |
 | `-dr` | Dry run — render the scripts instead of executing/submitting. |
 | `-force` | Rebuild every target in the goal graph, ignoring staleness ([§10.4](#104-restart)). |
+| `-ignore-mtime` | Existence-only staleness: rerun a job only if an output is missing or an upstream job runs; timestamps aren't compared ([§10.4](#104-restart)). Also `cgp.ignore_mtime`. |
 | `-r NAME` | Runner: `shell` (default), `slurm`, `sge`, `pbs`, `batchq`, `graphviz`, `html` (also `cgp.runner`). |
 | `-debug N` | Trace what the interpreter and runner are doing, to stderr (off by default). `N` is 1–5 — higher prints more (phases → DAG resolution → submits and scheduler probes → interpreter detail). Also via `CGP_DEBUG=N`. |
 

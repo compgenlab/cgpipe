@@ -60,7 +60,7 @@ block still take effect outside it. Write handles auto-close on scope exit.
 `--flag` (bare) → `flag = true`; `--hp-dist` → `hp_dist` (hyphens→underscores);
 repeat → list (`--x a --x b` → `["a","b"]`). Put the file before a trailing bare
 flag. Guard required vars: `if !sample { print "ERROR: --sample required"; exit 1 }`.
-(Single-hyphen args like `-dr`, `-r`, `-force` are cgpipe's own options.)
+(Single-hyphen args like `-dr`, `-r`, `-force`, `-ignore-mtime` are cgpipe's own options.)
 
 ## Operators & expressions
 Arithmetic `+ - * / % **` (`**` power, right-assoc; `/` is int division unless a
@@ -222,7 +222,8 @@ named parameters).
 ## Ledger (optional), workflows
 - **Ledger** (`cgp.ledger = "jobs.ledger"`, a directory): records which job owns which output;
   enables cross-run reuse of still-queued jobs (scheduler runners). Restart is
-  mtime-based regardless; `-force` rebuilds all. Inspect: `cgp ledger dump/search/status/vacuum`
+  mtime-based regardless; `-force` rebuilds all; `-ignore-mtime` / `cgp.ignore_mtime`
+  = existence-only (missing outputs + their downstream rerun). Inspect: `cgp ledger dump/search/status/vacuum`
   (`status [-r RUNNER] [-output]` shows live scheduler status per job/output).
 - **Workflow** (chain pipelines): `stage NAME FILE --arg ...`; a stage exposes a
   value with top-level `export name = expr`, used as `${NAME.name}` in later stages.

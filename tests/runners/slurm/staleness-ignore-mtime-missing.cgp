@@ -1,0 +1,7 @@
+# §10.4 -ignore-mtime still submits a job whose output is missing.
+out.bam: in.fastq {{
+    job.name = "align"
+    --
+    echo x > ${output}
+}}
+@default: out.bam

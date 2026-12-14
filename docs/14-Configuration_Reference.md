@@ -52,6 +52,7 @@ overrides a config default.
 | `cgp.runner.<name>.global_hold` | Submit every job held until the whole pipeline submits cleanly, then release (scheduler runners; off by default) |
 | `cgp.runner.sge.parallelenv` | SGE parallel-environment name, used for `-pe <pe> <procs>` when `job.procs > 1` |
 | `cgp.runner.shell.autoexec` | Shell runner: execute the assembled script instead of printing it (default off) |
+| `cgp.ignore_mtime` | Existence-only staleness, like `-ignore-mtime`: an existing output isn't rebuilt just because an input is newer (default off) |
 | `cgp.ledger` | Ledger directory path; enables [cross-run tracking](11-The_Ledger.md) |
 | `cgp.run_id` | Run identifier |
 | `cgp.shell` | Default shell for rendered bodies |

@@ -681,6 +681,37 @@ func TestForceFlagRebuilds(t *testing.T) {
 	}
 }
 
+// §10.4 -ignore-mtime / cgp.ignore_mtime: a newer input does not rerun a job
+// whose output exists.
+func TestIgnoreMtimeFlagAndSetting(t *testing.T) {
+	for _, tc := range []struct {
+		name, prefix string
+		args         []string
+	}{
+		{"flag", "", []string{"p.cgp", "-ignore-mtime"}},
+		{"setting", "cgp.ignore_mtime = true\n", []string{"p.cgp"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Chdir(dir)
+			os.WriteFile("in.txt", []byte("x\n"), 0o644)
+			os.WriteFile("p.cgp", []byte(tc.prefix+"cgp.runner.shell.autoexec = true\nout.txt: in.txt {{\n    echo ran >> runs.log\n    cp ${input} ${output}\n}}\n@default: out.txt"), 0o644)
+			if code := run(tc.args); code != 0 {
+				t.Fatalf("run 1 = %d", code)
+			}
+			future := time.Now().Add(time.Hour)
+			os.Chtimes("in.txt", future, future)
+			if code := run(tc.args); code != 0 {
+				t.Fatalf("run 2 = %d", code)
+			}
+			b, _ := os.ReadFile("runs.log")
+			if got := strings.Count(string(b), "ran"); got != 1 {
+				t.Errorf("recipe ran %d times, want 1 (newer input ignored)", got)
+			}
+		})
+	}
+}
+
 // §15.2 cgp ledger dump / search read the ledger and print the joblog TSV.
 func TestLedgerDumpAndSearchCLI(t *testing.T) {
 	dir := t.TempDir()

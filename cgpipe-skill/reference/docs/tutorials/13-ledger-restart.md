@@ -18,7 +18,9 @@ $ cgp pipeline.cgp | bash      # re-run: trimmed.fq is reused, only aligned.bam 
 ```
 
 `-force` overrides this and rebuilds the whole goal graph when you want a clean
-redo.
+redo. If timestamps are unreliable (for example after restoring files from an
+archive), `-ignore-mtime` reruns only jobs whose outputs are missing, and their
+downstream.
 
 ## Turn on the ledger for scheduler reuse
 

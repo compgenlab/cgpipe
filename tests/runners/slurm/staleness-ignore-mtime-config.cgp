@@ -1,0 +1,9 @@
+# §10.4 cgp.ignore_mtime = true is the setting form of -ignore-mtime: the newer
+# input is ignored because the output exists, so nothing is submitted.
+cgp.ignore_mtime = true
+out.bam: in.fastq {{
+    job.name = "align"
+    --
+    echo x > ${output}
+}}
+@default: out.bam

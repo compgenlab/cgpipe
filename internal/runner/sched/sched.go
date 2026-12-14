@@ -454,13 +454,15 @@ func Names() []string { return schedulerNames }
 
 // Options configure a scheduler run.
 type Options struct {
-	Goals    []string
-	DryRun   bool
-	Force    bool // resubmit regardless of staleness
-	Dir      string
-	Pipeline string        // pipeline filename, recorded in the ledger
-	Cache    *runner.Cache // run-scoped stat cache (a path is stat'd once per run)
-	Out      io.Writer     // submission scripts (dry-run) and job-id output
+	Goals  []string
+	DryRun bool
+	Force  bool // resubmit regardless of staleness
+	// IgnoreMtime: existence-only staleness (no output-older-than-input check)
+	IgnoreMtime bool
+	Dir         string
+	Pipeline    string        // pipeline filename, recorded in the ledger
+	Cache       *runner.Cache // run-scoped stat cache (a path is stat'd once per run)
+	Out         io.Writer     // submission scripts (dry-run) and job-id output
 }
 
 // Run builds the program's goals by submitting stale targets to the scheduler.
@@ -470,7 +472,7 @@ func Run(p *eval.Program, sch Scheduler, opts Options) error {
 		return err
 	}
 	defer b.closeLedger()
-	if err := runner.Build(p, b, runner.Options{Goals: opts.Goals, Dir: opts.Dir, Cache: opts.Cache, Force: opts.Force}); err != nil {
+	if err := runner.Build(p, b, runner.Options{Goals: opts.Goals, Dir: opts.Dir, Cache: opts.Cache, Force: opts.Force, IgnoreMtime: opts.IgnoreMtime}); err != nil {
 		return err
 	}
 	return b.finish()

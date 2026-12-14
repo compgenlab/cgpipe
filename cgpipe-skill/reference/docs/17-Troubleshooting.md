@@ -107,6 +107,15 @@ this: send output to `${output}.tmp` and `mv` it into place only on success
 [Write atomically](05-Build_Targets.md#write-atomically-temp-file-then-rename).
 To force a rebuild now, delete the bad file (or run with `-force`).
 
+### Everything reruns after copying or restoring data
+
+Staleness compares mtimes, so a copy or restore that doesn't preserve timestamps
+(`cp` without `-p`, `rsync` without `-t`, some archive tools), or clock skew
+between hosts, can make up-to-date outputs look older than their inputs. Run
+with `-ignore-mtime` (or set `cgp.ignore_mtime = true`) to judge staleness by
+existence only. A job then reruns only if an output is missing or a job upstream
+of it reruns.
+
 ## Inspecting state
 
 - **`cgp ledger dump <dir>`** — the full provenance of every recorded job; grep it

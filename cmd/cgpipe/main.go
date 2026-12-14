@@ -98,6 +98,10 @@ options (single hyphen):
                  rendering, so it still runs under -dr; use \$(…) to defer to
                  the job's shell)
     -force       rebuild every target in the goal graph, ignoring staleness
+    -ignore-mtime
+                 staleness by existence only: rerun a job only if an output is
+                 missing or an upstream job runs; input/output timestamps are
+                 not compared (also via cgp.ignore_mtime)
     -r NAME      runner: shell (default), slurm, sge, pbs, batchq, graphviz, html
                  (graphviz=DOT to stdout; html=status report reading the ledger)
                  (also set via cgp.runner in the script/config)
@@ -159,6 +163,7 @@ func run(args []string) int {
 	var goals []string
 	dryRun := false
 	force := false
+	ignoreMtime := false
 	showHelp := false
 	runnerName := ""
 	debugLevel := 0
@@ -198,6 +203,8 @@ func run(args []string) int {
 				dryRun = true
 			case "-force":
 				force = true
+			case "-ignore-mtime":
+				ignoreMtime = true
 			case "-h":
 				showHelp = true
 			case "-r":
@@ -288,12 +295,12 @@ func run(args []string) int {
 		return 1
 	}
 
-	return runPipeline(f, file, cfgs, vars, goals, runnerName, dryRun, force, runner.NewCache())
+	return runPipeline(f, file, cfgs, vars, goals, runnerName, dryRun, force, ignoreMtime, runner.NewCache())
 }
 
 // runPipeline evaluates the (already-parsed) pipeline with the given variables
 // and runs it through the selected runner, sharing the stat cache.
-func runPipeline(f *ast.File, file string, cfgs []eval.ConfigFile, vars map[string]eval.Value, goals []string, runnerName string, dryRun, force bool, cache *runner.Cache) int {
+func runPipeline(f *ast.File, file string, cfgs []eval.ConfigFile, vars map[string]eval.Value, goals []string, runnerName string, dryRun, force, ignoreMtime bool, cache *runner.Cache) int {
 	prog, err := eval.Run(f, eval.Options{File: file, Configs: cfgs, Vars: vars, DryRun: dryRun})
 	if err != nil {
 		var ex *eval.ExitError
@@ -304,13 +311,18 @@ func runPipeline(f *ast.File, file string, cfgs []eval.ConfigFile, vars map[stri
 		return 1
 	}
 	if len(prog.Stages) > 0 {
-		return orchestrate(prog, cfgs, runnerName, dryRun, force)
+		return orchestrate(prog, cfgs, runnerName, dryRun, force, ignoreMtime)
 	}
-	return dispatchRun(prog, file, goals, runnerName, dryRun, force, cache)
+	return dispatchRun(prog, file, goals, runnerName, dryRun, force, ignoreMtime, cache)
 }
 
 // dispatchRun runs an evaluated program through the selected runner.
-func dispatchRun(prog *eval.Program, file string, goals []string, runnerName string, dryRun, force bool, cache *runner.Cache) int {
+func dispatchRun(prog *eval.Program, file string, goals []string, runnerName string, dryRun, force, ignoreMtime bool, cache *runner.Cache) int {
+	// cgp.ignore_mtime (script/config) turns on existence-only staleness; the
+	// -ignore-mtime flag turns it on regardless.
+	if v, ok := prog.Get("cgp.ignore_mtime"); ok && eval.Truthy(v) {
+		ignoreMtime = true
+	}
 	name := runnerName
 	if name == "" {
 		if v, ok := prog.Get("cgp.runner"); ok {
@@ -326,7 +338,7 @@ func dispatchRun(prog *eval.Program, file string, goals []string, runnerName str
 		if v, ok := prog.Get("cgp.runner.shell.autoexec"); ok {
 			autoexec = eval.Truthy(v)
 		}
-		if err := shell.Run(prog, shell.Options{Goals: goals, DryRun: dryRun, AutoExec: autoexec, Force: force, Cache: cache}); err != nil {
+		if err := shell.Run(prog, shell.Options{Goals: goals, DryRun: dryRun, AutoExec: autoexec, Force: force, IgnoreMtime: ignoreMtime, Cache: cache}); err != nil {
 			fmt.Fprintf(os.Stderr, "cgp: %v\n", err)
 			return 1
 		}
@@ -347,7 +359,7 @@ func dispatchRun(prog *eval.Program, file string, goals []string, runnerName str
 		fmt.Fprintf(os.Stderr, "cgp: unknown runner %q (have: shell, graphviz, html, %s)\n", name, strings.Join(sched.Names(), ", "))
 		return 2
 	}
-	if err := sched.Run(prog, sch, sched.Options{Goals: goals, DryRun: dryRun, Force: force, Pipeline: file, Cache: cache}); err != nil {
+	if err := sched.Run(prog, sch, sched.Options{Goals: goals, DryRun: dryRun, Force: force, IgnoreMtime: ignoreMtime, Pipeline: file, Cache: cache}); err != nil {
 		fmt.Fprintf(os.Stderr, "cgp: %v\n", err)
 		return 1
 	}
@@ -426,7 +438,7 @@ var stageRefRe = regexp.MustCompile(`\$\{\s*([A-Za-z_][A-Za-z0-9_]*)\.([A-Za-z_]
 // stage's exports (as ${name.export}) into the variables of later stages. Each
 // stage gets a fresh stat cache, since a later stage reads an earlier stage's
 // freshly produced outputs (so they must not be cached as missing).
-func orchestrate(wf *eval.Program, cfgs []eval.ConfigFile, runnerName string, dryRun, force bool) int {
+func orchestrate(wf *eval.Program, cfgs []eval.ConfigFile, runnerName string, dryRun, force, ignoreMtime bool) int {
 	wfVars := wf.Vars()
 	// Parse each stage file at most once, shared between validation and the run
 	// loop below (a stage file is otherwise read+parsed by both). Keyed by the
@@ -491,7 +503,7 @@ func orchestrate(wf *eval.Program, cfgs []eval.ConfigFile, runnerName string, dr
 			fmt.Fprintf(os.Stderr, "cgp: stage %s: %v\n", name, err)
 			return 1
 		}
-		if code := dispatchRun(subProg, subfile, nil, runnerName, dryRun, force, runner.NewCache()); code != 0 {
+		if code := dispatchRun(subProg, subfile, nil, runnerName, dryRun, force, ignoreMtime, runner.NewCache()); code != 0 {
 			return code
 		}
 		for k, v := range subProg.Exports {
