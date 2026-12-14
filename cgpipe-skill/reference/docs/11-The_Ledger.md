@@ -44,7 +44,9 @@ the same ledger at once simply each write their own file. The files are plain te
 
 Restarting is make-style and needs no ledger: an output rebuilds if it is **missing
 or older than any input**. `-force` rebuilds everything in the goal graph
-regardless. There are no "restart modes."
+regardless. `-ignore-mtime` (or `cgp.ignore_mtime`) drops the "older than"
+check, for when mtimes can't be trusted: only missing outputs, and jobs
+downstream of them, rerun. There are no "restart modes."
 
 The performance win at scale is a **run-scoped stat cache**: within one invocation
 each path is `stat`-ed once. A shared `ref.fa` referenced by a thousand

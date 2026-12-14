@@ -12,15 +12,17 @@ import (
 
 // Options configures a shell run.
 type Options struct {
-	Goals    []string      // explicit targets to build; empty => program default
-	DryRun   bool          // render scripts instead of executing
-	AutoExec bool          // execute the assembled script instead of emitting it
-	Force    bool          // rebuild regardless of staleness
-	Dir      string        // working directory for jobs (default: current)
-	Cache    *runner.Cache // run-scoped stat cache (a path is stat'd once per run)
-	Out      io.Writer     // emitted script / dry-run output (default os.Stdout)
-	Stdout   io.Writer     // job stdout when executing (default os.Stdout)
-	Stderr   io.Writer     // job stderr when executing (default os.Stderr)
+	Goals    []string // explicit targets to build; empty => program default
+	DryRun   bool     // render scripts instead of executing
+	AutoExec bool     // execute the assembled script instead of emitting it
+	Force    bool     // rebuild regardless of staleness
+	// IgnoreMtime: existence-only staleness (no output-older-than-input check)
+	IgnoreMtime bool
+	Dir         string        // working directory for jobs (default: current)
+	Cache       *runner.Cache // run-scoped stat cache (a path is stat'd once per run)
+	Out         io.Writer     // emitted script / dry-run output (default os.Stdout)
+	Stdout      io.Writer     // job stdout when executing (default os.Stdout)
+	Stderr      io.Writer     // job stderr when executing (default os.Stderr)
 }
 
 // Run builds the program's goals with the local shell. By default it assembles
@@ -33,7 +35,7 @@ func Run(p *eval.Program, opts Options) error {
 	if b.emit {
 		fmt.Fprint(opts.Out, "#!/usr/bin/env bash\nset -euo pipefail\n\n")
 	}
-	return runner.Build(p, b, runner.Options{Goals: opts.Goals, Dir: opts.Dir, Cache: opts.Cache, Force: opts.Force})
+	return runner.Build(p, b, runner.Options{Goals: opts.Goals, Dir: opts.Dir, Cache: opts.Cache, Force: opts.Force, IgnoreMtime: opts.IgnoreMtime})
 }
 
 // SubmitOne renders a single target (used by `cgp sub`). Unlike the pipeline

@@ -53,6 +53,10 @@ type Options struct {
 	Dir   string   // working directory for file-existence / mtime checks
 	Cache *Cache   // shared stat cache (created per-build if nil)
 	Force bool     // rebuild every target in the goal graph regardless of staleness
+	// IgnoreMtime decides staleness by existence only: skip the
+	// output-older-than-input check (missing outputs and rebuilt upstreams still
+	// trigger a run).
+	IgnoreMtime bool
 }
 
 // Build resolves the program's goals and drives the backend over the stale
@@ -634,7 +638,9 @@ func (r *driver) resolve(t *eval.Target) (resolved, error) {
 			}
 		}
 	}
-	if !willRun {
+	// -ignore-mtime / cgp.ignore_mtime: existence-only staleness, so an existing
+	// output is never stale just because an input is newer.
+	if !willRun && !r.opts.IgnoreMtime {
 		for _, o := range t.Outputs {
 			if m, ok := r.statMtime(o); ok && m < inNewest {
 				willRun = true
@@ -644,7 +650,7 @@ func (r *driver) resolve(t *eval.Target) (resolved, error) {
 	}
 
 	if debug.On(2) {
-		debug.Logf(2, "resolve %s: willRun=%v (inputs-rebuilt=%v force=%v)", Label(t), willRun, anyInputRebuilt, r.opts.Force)
+		debug.Logf(2, "resolve %s: willRun=%v (inputs-rebuilt=%v force=%v ignore-mtime=%v)", Label(t), willRun, anyInputRebuilt, r.opts.Force, r.opts.IgnoreMtime)
 	}
 	res := resolved{willRun: willRun}
 	if !willRun {

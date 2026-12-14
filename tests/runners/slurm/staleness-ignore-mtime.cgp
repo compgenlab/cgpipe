@@ -1,0 +1,8 @@
+# §10.4 -ignore-mtime: staleness by existence only. The input is newer than the
+# output, but the output exists, so nothing is submitted.
+out.bam: in.fastq {{
+    job.name = "align"
+    --
+    echo x > ${output}
+}}
+@default: out.bam

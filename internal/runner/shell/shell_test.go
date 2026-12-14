@@ -215,3 +215,88 @@ func TestNoRuleToMake(t *testing.T) {
 		t.Errorf("error = %v, want mention of dep.txt", err)
 	}
 }
+
+func buildOpts(t *testing.T, dir, src string, opts Options) {
+	t.Helper()
+	f, err := parser.Parse(src, "t.cgp")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	prog, err := eval.Run(f, eval.Options{Out: io.Discard})
+	if err != nil {
+		t.Fatalf("eval: %v", err)
+	}
+	opts.Dir, opts.AutoExec = dir, true
+	opts.Out, opts.Stdout, opts.Stderr = io.Discard, io.Discard, io.Discard
+	if err := Run(prog, opts); err != nil {
+		t.Fatalf("build: %v", err)
+	}
+}
+
+// -ignore-mtime: a newer input does not make an existing output stale.
+func TestIgnoreMtimeSkipsNewerInput(t *testing.T) {
+	dir := t.TempDir()
+	src := `out.txt: src.txt {{
+    echo ran >> runs.log
+    cp ${input} ${output}
+}}`
+	write(t, filepath.Join(dir, "src.txt"), "data\n")
+	buildOpts(t, dir, src, Options{IgnoreMtime: true})
+	setMtime(t, filepath.Join(dir, "src.txt"), time.Now().Add(time.Hour))
+	buildOpts(t, dir, src, Options{IgnoreMtime: true})
+	if n := countLines(t, filepath.Join(dir, "runs.log")); n != 1 {
+		t.Errorf("ran %d times, want 1 (newer input ignored)", n)
+	}
+}
+
+// -ignore-mtime still rebuilds a missing output.
+func TestIgnoreMtimeRebuildsMissingOutput(t *testing.T) {
+	dir := t.TempDir()
+	src := `out.txt: src.txt {{
+    echo ran >> runs.log
+    cp ${input} ${output}
+}}`
+	write(t, filepath.Join(dir, "src.txt"), "data\n")
+	buildOpts(t, dir, src, Options{IgnoreMtime: true})
+	os.Remove(filepath.Join(dir, "out.txt"))
+	buildOpts(t, dir, src, Options{IgnoreMtime: true})
+	if n := countLines(t, filepath.Join(dir, "runs.log")); n != 2 {
+		t.Errorf("ran %d times, want 2 (missing output rebuilds)", n)
+	}
+}
+
+// -ignore-mtime keeps the cascade: a rebuilt upstream reruns its downstream.
+func TestIgnoreMtimeCascades(t *testing.T) {
+	dir := t.TempDir()
+	src := `b.txt: a.txt {{
+    echo b >> runs.log
+    cp ${input} ${output}
+}}
+c.txt: b.txt {{
+    echo c >> runs.log
+    cp ${input} ${output}
+}}
+@default: c.txt`
+	write(t, filepath.Join(dir, "a.txt"), "data\n")
+	buildOpts(t, dir, src, Options{IgnoreMtime: true})
+	os.Remove(filepath.Join(dir, "b.txt"))
+	buildOpts(t, dir, src, Options{IgnoreMtime: true})
+	if got := read(t, filepath.Join(dir, "runs.log")); got != "b\nc\nb\nc\n" {
+		t.Errorf("runs.log = %q, want b and c to run twice", got)
+	}
+}
+
+// -force wins over -ignore-mtime.
+func TestForceBeatsIgnoreMtime(t *testing.T) {
+	dir := t.TempDir()
+	src := `out.txt: src.txt {{
+    echo ran >> runs.log
+    cp ${input} ${output}
+}}`
+	write(t, filepath.Join(dir, "src.txt"), "data\n")
+	buildOpts(t, dir, src, Options{IgnoreMtime: true})
+	buildOpts(t, dir, src, Options{IgnoreMtime: true, Force: true})
+	if n := countLines(t, filepath.Join(dir, "runs.log")); n != 2 {
+		t.Errorf("ran %d times, want 2 (-force rebuilds)", n)
+	}
+}

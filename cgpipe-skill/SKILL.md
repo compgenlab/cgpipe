@@ -66,6 +66,7 @@ cgp convert <old.cgp> [-o out.cgp]                   # migrate a legacy script
 |--------|---------|
 | `-dr` | Dry run — render scripts, don't execute/submit. Your main preview tool. |
 | `-force` | Rebuild every target in the goal graph, ignoring staleness. |
+| `-ignore-mtime` | Existence-only staleness: rerun only jobs with a missing output (and their downstream). Also `cgp.ignore_mtime`. |
 | `-r NAME` | Runner: `shell` (default), `slurm`, `sge`, `pbs`, `batchq`, `graphviz`, `html`. |
 | `-debug N` | Trace to stderr, `N`=1–5 (higher = more: phases → DAG → submits/probes → interp). |
 | `-h` | Help. With a pipeline file, prints *that script's* help text (its top comment block). |
@@ -377,8 +378,8 @@ With a ledger + a scheduler runner, re-running a pipeline before it finishes is 
 `cgp` looks up an output with no in-run producer that isn't on disk yet, and if its
 owning job is still queued/running it wires the new work as an `afterok:<id>`
 dependency instead of resubmitting. It's also how a later workflow **stage** waits on
-files an earlier stage is still producing. (Restart itself is always mtime-based;
-`-force` rebuilds everything.)
+files an earlier stage is still producing. (Restart itself is mtime-based;
+`-force` rebuilds everything; `-ignore-mtime` checks existence only.)
 
 ### Live status — `cgp status` (normalized, the one to script against)
 Reports each job's **normalized** live state by probing the scheduler. Needs a
