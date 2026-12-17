@@ -1,0 +1,10 @@
+# §11.3 When an output has more than one rule, the graph shows the rule a build
+# would actually use: the first whose inputs can be satisfied. Only from_b.txt
+# exists (from .files/), so rule 2 is chosen — the graph must not draw rule 1's
+# from_a.txt, which nothing produces.
+out.txt: from_a.txt {{
+    cp from_a.txt out.txt
+}}
+out.txt: from_b.txt {{
+    cp from_b.txt out.txt
+}}

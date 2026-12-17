@@ -1,0 +1,7 @@
+digraph cgpipe {
+  rankdir=LR;
+  node [shape=box, style=rounded];
+  "from_b.txt" [shape=note];
+  "out.txt";
+  "from_b.txt" -> "out.txt";
+}

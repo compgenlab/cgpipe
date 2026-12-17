@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/compgenlab/cgpipe/internal/eval"
-	"github.com/compgenlab/cgpipe/internal/runner"
+	"github.com/compgenlab/cgpipe/internal/plan"
 )
 
 // Node is a file in the dependency graph.
@@ -32,39 +32,13 @@ type Graph struct {
 }
 
 // Build extracts the concrete dependency graph reachable from goals (empty ⇒ the
-// program's @default, or its first target). It walks producer → inputs the same
-// way the build driver does, instantiating wildcard rules (`%.bam.bai: %.bam`)
-// for the goals that reach them. Reserved targets (@pre/@post/…) and
-// opportunistic (no-output) targets are not file nodes; a file produced by no
-// reached target is a source.
+// program's @default, or its first target). The jobs, and the rule chosen to
+// produce each output (wildcard instances included), come from plan.Graph — the
+// same choices a build makes. Reserved targets (@pre/@post/…) and opportunistic
+// (no-output) targets are not file nodes; a file produced by no reached job is
+// a source.
 func Build(p *eval.Program, goals []string) Graph {
-	explicit := map[string]*eval.Target{}
-	var wild []*eval.Target
-	for _, t := range p.Targets {
-		if t.Special != "" || len(t.Outputs) == 0 {
-			continue
-		}
-		if hasWildcard(t.Outputs) {
-			wild = append(wild, t)
-			continue
-		}
-		for _, o := range t.Outputs {
-			if _, dup := explicit[o]; !dup {
-				explicit[o] = t
-			}
-		}
-	}
-	producerFor := func(out string) *eval.Target {
-		if t, ok := explicit[out]; ok {
-			return t
-		}
-		for _, rule := range wild {
-			if stem, ok := runner.MatchWildcard(rule, out); ok {
-				return runner.Instantiate(rule, stem)
-			}
-		}
-		return nil
-	}
+	jobs := plan.Graph(p, plan.Options{Goals: goals})
 
 	produced := map[string]bool{}
 	temp := map[string]bool{}
@@ -76,28 +50,18 @@ func Build(p *eval.Program, goals []string) Graph {
 			names = append(names, f)
 		}
 	}
+	for _, g := range plan.Goals(p, goals) {
+		note(g) // a goal with no producer is still drawn, as a source
+	}
 	var edges []Edge
 	edgeSeen := map[string]bool{}
-	done := map[string]bool{} // output paths whose producer has been expanded
-
-	var visit func(out string)
-	visit = func(out string) {
-		note(out)
-		if done[out] {
-			return
-		}
-		done[out] = true
-		t := producerFor(out)
-		if t == nil {
-			return // a source file (no producer reached)
-		}
+	for _, t := range jobs {
 		for _, o := range t.Outputs {
 			produced[o] = true
 			if t.Temp[o] {
 				temp[o] = true
 			}
 			note(o)
-			done[o] = true
 		}
 		for _, in := range t.Inputs {
 			note(in)
@@ -108,11 +72,7 @@ func Build(p *eval.Program, goals []string) Graph {
 					edges = append(edges, Edge{in, o})
 				}
 			}
-			visit(in)
 		}
-	}
-	for _, g := range resolveGoals(p, goals) {
-		visit(g)
 	}
 
 	sort.Strings(names)
@@ -121,21 +81,6 @@ func Build(p *eval.Program, goals []string) Graph {
 		g.Nodes = append(g.Nodes, Node{Name: n, Temp: temp[n], Source: !produced[n]})
 	}
 	return g
-}
-
-// resolveGoals mirrors the driver: explicit goals, else @default, else the first
-// defined target.
-func resolveGoals(p *eval.Program, goals []string) []string {
-	if len(goals) > 0 {
-		return goals
-	}
-	if len(p.Default) > 0 {
-		return p.Default
-	}
-	if p.FirstOutput != "" {
-		return []string{p.FirstOutput}
-	}
-	return nil
 }
 
 // Run writes the DOT representation of the goal-reachable dependency graph to out.
@@ -176,15 +121,6 @@ func writeEdges(b *strings.Builder, indent string, edges []Edge) {
 	for _, e := range edges {
 		fmt.Fprintf(b, "%s%s -> %s;\n", indent, quote(e.From), quote(e.To))
 	}
-}
-
-func hasWildcard(outs []string) bool {
-	for _, o := range outs {
-		if strings.Contains(o, "%") {
-			return true
-		}
-	}
-	return false
 }
 
 // quote renders a DOT-safe quoted node id.

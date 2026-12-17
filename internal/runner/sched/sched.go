@@ -22,6 +22,7 @@ import (
 	"github.com/compgenlab/cgpipe/internal/debug"
 	"github.com/compgenlab/cgpipe/internal/eval"
 	"github.com/compgenlab/cgpipe/internal/ledger"
+	"github.com/compgenlab/cgpipe/internal/plan"
 	"github.com/compgenlab/cgpipe/internal/runner"
 )
 
@@ -460,9 +461,9 @@ type Options struct {
 	// IgnoreMtime: existence-only staleness (no output-older-than-input check)
 	IgnoreMtime bool
 	Dir         string
-	Pipeline    string        // pipeline filename, recorded in the ledger
-	Cache       *runner.Cache // run-scoped stat cache (a path is stat'd once per run)
-	Out         io.Writer     // submission scripts (dry-run) and job-id output
+	Pipeline    string      // pipeline filename, recorded in the ledger
+	Cache       *plan.Cache // run-scoped stat cache (a path is stat'd once per run)
+	Out         io.Writer   // submission scripts (dry-run) and job-id output
 }
 
 // Run builds the program's goals by submitting stale targets to the scheduler.
@@ -472,7 +473,14 @@ func Run(p *eval.Program, sch Scheduler, opts Options) error {
 		return err
 	}
 	defer b.closeLedger()
-	if err := runner.Build(p, b, runner.Options{Goals: opts.Goals, Dir: opts.Dir, Cache: opts.Cache, Force: opts.Force, IgnoreMtime: opts.IgnoreMtime}); err != nil {
+	ro := runner.Options{Goals: opts.Goals, Dir: opts.Dir, Cache: opts.Cache, Force: opts.Force, IgnoreMtime: opts.IgnoreMtime}
+	if b.ledger != nil {
+		// Cross-run reuse / dependencies: the plan asks the ledger who owns an
+		// output and this scheduler whether that job is still active.
+		ro.Ledger = b.ledger
+		ro.IsActive = b.sch.IsActive
+	}
+	if err := runner.Build(p, b, ro); err != nil {
 		return err
 	}
 	return b.finish()
@@ -488,14 +496,19 @@ func SubmitOne(p *eval.Program, sch Scheduler, t *eval.Target, explicitDeps, aft
 	}
 	defer b.closeLedger()
 
+	// Cross-run reuse (no DAG here, so this one-off job's only planning): if an
+	// active ledger job already owns any of t's outputs, reuse it rather than
+	// submitting again. Every output is checked, not just the first.
+	for _, out := range t.Outputs {
+		if owner, ok := b.activeOwner(out); ok {
+			b.Reused(t, owner)
+			return owner, b.finish()
+		}
+	}
 	deps := append([]string{}, explicitDeps...)
-	if b.ledger != nil {
-		for _, out := range afterOutputs {
-			if owner, ok, err := b.ledger.OwnerOf(out); err == nil && ok && owner != "" {
-				if b.isActive(owner) {
-					deps = append(deps, owner)
-				}
-			}
+	for _, out := range afterOutputs {
+		if owner, ok := b.activeOwner(out); ok {
+			deps = append(deps, owner)
 		}
 	}
 	id, err := b.Submit(t, deps)
@@ -641,24 +654,6 @@ func (b *backend) cfg(name string) string {
 	return ""
 }
 
-// ExternalDep reports an active ledger job that owns input (from a prior run or
-// an earlier workflow stage whose jobs are still queued), so a dependent stage
-// wires afterok onto it instead of failing on the not-yet-produced file.
-func (b *backend) ExternalDep(input string) (string, bool) {
-	if b.ledger == nil {
-		return "", false
-	}
-	owner, ok, err := b.ledger.OwnerOf(input)
-	if err != nil || !ok || owner == "" {
-		return "", false
-	}
-	if !b.isActive(owner) {
-		return "", false
-	}
-	debug.Logf(3, "external dep: %s owned by active job %s", input, owner)
-	return owner, true
-}
-
 // PostSubmit runs the @postsubmit body on the submission host after a job is
 // submitted, with the scheduler job id available as ${jobid}.
 func (b *backend) PostSubmit(job *eval.Target, jobID string) error {
@@ -667,7 +662,7 @@ func (b *backend) PostSubmit(job *eval.Target, jobID string) error {
 		return err
 	}
 	if b.opts.DryRun {
-		fmt.Fprintf(b.opts.Out, "# [postsubmit %s] %s\n%s\n", jobID, runner.Label(job), body)
+		fmt.Fprintf(b.opts.Out, "# [postsubmit %s] %s\n%s\n", jobID, plan.Label(job), body)
 		return nil
 	}
 	cmd := exec.Command(b.shell, "-c", body)
@@ -675,31 +670,28 @@ func (b *backend) PostSubmit(job *eval.Target, jobID string) error {
 	cmd.Stdout = b.opts.Out
 	cmd.Stderr = b.opts.Out
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("@postsubmit (%s): %w", runner.Label(job), err)
+		return fmt.Errorf("@postsubmit (%s): %w", plan.Label(job), err)
 	}
 	return nil
 }
 
-// reuseActiveOwner reports a still-active scheduler job that already owns one of
-// t's outputs (recorded in the ledger by a prior run / earlier stage), so a
-// restart can depend on it instead of resubmitting. Every output is checked, not
-// just the first: a target's outputs are produced by one job, but the first
-// output may be unowned while a later one is owned. Returns ("", false) with no
-// ledger or no active owner.
-func (b *backend) reuseActiveOwner(t *eval.Target) (string, bool) {
+// activeOwner reports the active ledger job that last produced output (for
+// `cgp sub`, which has no plan).
+func (b *backend) activeOwner(output string) (string, bool) {
 	if b.ledger == nil {
 		return "", false
 	}
-	for _, out := range t.Outputs {
-		owner, ok, err := b.ledger.OwnerOf(out)
-		if err != nil || !ok || owner == "" {
-			continue
-		}
-		if b.isActive(owner) {
-			return owner, true
-		}
+	owner, ok, err := b.ledger.OwnerOf(output)
+	if err != nil || !ok || owner == "" || !b.isActive(owner) {
+		return "", false
 	}
-	return "", false
+	return owner, true
+}
+
+// Reused notes that the plan reused an active ledger job for t (a restart of a
+// job still queued/running) instead of submitting it again.
+func (b *backend) Reused(t *eval.Target, jobID string) {
+	fmt.Fprintf(b.opts.Out, "# reuse: %s already owned by active job %s\n", plan.Label(t), jobID)
 }
 
 func (b *backend) Submit(t *eval.Target, deps []string) (string, error) {
@@ -707,12 +699,6 @@ func (b *backend) Submit(t *eval.Target, deps []string) (string, error) {
 	// dependency id may appear more than once; collapse duplicates before wiring
 	// them (some schedulers, e.g. batchq, reject a repeated afterok).
 	deps = dedupeIDs(deps)
-	// Cross-run reuse: if an existing job still owns any of this target's outputs
-	// and is still active in the scheduler, depend on it instead of resubmitting.
-	if owner, ok := b.reuseActiveOwner(t); ok {
-		fmt.Fprintf(b.opts.Out, "# reuse: %s already owned by active job %s\n", runner.Label(t), owner)
-		return owner, nil
-	}
 
 	vars, body, err := b.prog.JobContext(t)
 	if err != nil {
@@ -722,7 +708,7 @@ func (b *backend) Submit(t *eval.Target, deps []string) (string, error) {
 	// it (the usual choice for @setup/@teardown — e.g. mkdir). No scheduler job,
 	// so no job id and nothing recorded in the ledger.
 	if v, ok := vars["job.shexec"]; ok && eval.Truthy(v) {
-		return b.shExec(runner.Label(t), body)
+		return b.shExec(plan.Label(t), body)
 	}
 	// An integer job.array is a pipeline array-membership marker (the element's task
 	// index), consumed by the driver/SubmitArray — a lone target is not an array, so
@@ -743,7 +729,7 @@ func (b *backend) Submit(t *eval.Target, deps []string) (string, error) {
 		}
 		return "", fmt.Errorf("runner %s: rendering template (%s): %w", b.sch.Name, src, err)
 	}
-	id, err := b.submitScript(runner.Label(t), script)
+	id, err := b.submitScript(plan.Label(t), script)
 	if err != nil {
 		return "", err
 	}
@@ -812,7 +798,7 @@ func (b *backend) SubmitArray(members []*eval.Target, indices []int, deps, after
 	if b.sch.ArrayTaskVar == "" {
 		if len(aftercorr) > 0 {
 			return nil, "", fmt.Errorf("array %q: element-wise (aftercorr) dependencies need an array-capable scheduler (this is %s)",
-				runner.Label(members[0]), b.sch.Name)
+				plan.Label(members[0]), b.sch.Name)
 		}
 		out := make(map[*eval.Target]string, len(members))
 		for _, m := range members {
@@ -830,37 +816,28 @@ func (b *backend) SubmitArray(members []*eval.Target, indices []int, deps, after
 		idx  int
 		body string
 	}
-	// out carries every member's resolved job id: reused (still-active) members
-	// keep their existing per-task id; the rest are submitted below as one array.
 	out := make(map[*eval.Target]string, len(members))
 	var elems []elem
 	var baseVars map[string]eval.Value
 	var baseSig string
 	for i, m := range members {
-		// Restart reuse: a member already owned by an active job is not
-		// resubmitted; it's excluded from the array and kept by its existing id.
-		if owner, ok := b.reuseActiveOwner(m); ok {
-			fmt.Fprintf(b.opts.Out, "# reuse: %s already owned by active job %s\n", runner.Label(m), owner)
-			out[m] = owner
-			continue
-		}
 		vars, body, err := b.prog.JobContext(m)
 		if err != nil {
 			return nil, "", err
 		}
 		sig := arraySignature(vars)
-		// Baseline from the first non-reused element (reused ones are gone).
+		// Baseline from the first element (members the plan reused from the
+		// ledger are never passed in).
 		if len(elems) == 0 {
 			baseVars, baseSig = vars, sig
 		} else if sig != baseSig {
 			return nil, "", fmt.Errorf("array %q: element %q is not submission-compatible with the first element "+
 				"(differing job.* settings) — all array tasks share one set of resources/name; "+
 				"split the divergent element out or drop job.array",
-				runner.Label(members[0]), runner.Label(m))
+				plan.Label(members[0]), plan.Label(m))
 		}
 		elems = append(elems, elem{m, indices[i], body})
 	}
-	// Everything was reused (the whole array is still active) — nothing to submit.
 	if len(elems) == 0 {
 		return out, "", nil
 	}
@@ -896,7 +873,7 @@ func (b *backend) SubmitArray(members []*eval.Target, indices []int, deps, after
 		}
 		return nil, "", fmt.Errorf("runner %s: rendering array template (%s): %w", b.sch.Name, src, err)
 	}
-	baseID, err := b.submitScript(runner.Label(members[0])+"[]", script)
+	baseID, err := b.submitScript(plan.Label(members[0])+"[]", script)
 	if err != nil {
 		return nil, "", err
 	}

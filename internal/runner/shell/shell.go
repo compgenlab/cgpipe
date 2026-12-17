@@ -7,6 +7,7 @@ import (
 	"os/exec"
 
 	"github.com/compgenlab/cgpipe/internal/eval"
+	"github.com/compgenlab/cgpipe/internal/plan"
 	"github.com/compgenlab/cgpipe/internal/runner"
 )
 
@@ -18,11 +19,11 @@ type Options struct {
 	Force    bool     // rebuild regardless of staleness
 	// IgnoreMtime: existence-only staleness (no output-older-than-input check)
 	IgnoreMtime bool
-	Dir         string        // working directory for jobs (default: current)
-	Cache       *runner.Cache // run-scoped stat cache (a path is stat'd once per run)
-	Out         io.Writer     // emitted script / dry-run output (default os.Stdout)
-	Stdout      io.Writer     // job stdout when executing (default os.Stdout)
-	Stderr      io.Writer     // job stderr when executing (default os.Stderr)
+	Dir         string      // working directory for jobs (default: current)
+	Cache       *plan.Cache // run-scoped stat cache (a path is stat'd once per run)
+	Out         io.Writer   // emitted script / dry-run output (default os.Stdout)
+	Stdout      io.Writer   // job stdout when executing (default os.Stdout)
+	Stderr      io.Writer   // job stderr when executing (default os.Stderr)
 }
 
 // Run builds the program's goals with the local shell. By default it assembles
@@ -66,10 +67,6 @@ type backend struct {
 	emit bool // emit the script (default / dry-run) rather than execute
 }
 
-// ExternalDep: the shell runner is synchronous, so prerequisites already ran and
-// their files exist; there are no external (queued) jobs to depend on.
-func (b *backend) ExternalDep(string) (string, bool) { return "", false }
-
 // PostSubmit runs the @postsubmit body for the just-run job (locally, as the
 // shell runner already is on the submit host).
 func (b *backend) PostSubmit(job *eval.Target, jobID string) error {
@@ -78,7 +75,7 @@ func (b *backend) PostSubmit(job *eval.Target, jobID string) error {
 		return err
 	}
 	if b.emit {
-		fmt.Fprintf(b.opts.Out, "# ---- @postsubmit (%s) ----\n%s\n\n", runner.Label(job), body)
+		fmt.Fprintf(b.opts.Out, "# ---- @postsubmit (%s) ----\n%s\n\n", plan.Label(job), body)
 		return nil
 	}
 	cmd := exec.Command("bash", "-c", body)
@@ -86,7 +83,7 @@ func (b *backend) PostSubmit(job *eval.Target, jobID string) error {
 	cmd.Stdout = b.opts.Stdout
 	cmd.Stderr = b.opts.Stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("@postsubmit (%s): %w", runner.Label(job), err)
+		return fmt.Errorf("@postsubmit (%s): %w", plan.Label(job), err)
 	}
 	return nil
 }
@@ -98,7 +95,7 @@ func (b *backend) Submit(t *eval.Target, _ []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	label := runner.Label(t)
+	label := plan.Label(t)
 	if b.emit {
 		fmt.Fprintf(b.opts.Out, "# ---- %s ----\n%s\n\n", label, script)
 		return "", nil
