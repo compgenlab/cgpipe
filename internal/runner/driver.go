@@ -1,8 +1,3 @@
-// Package runner executes a plan: it hands each step of a plan.Plan to a
-// Backend to run or submit, in order, threading the returned job ids as
-// dependencies. Deciding *what* runs (goals, rule choice, staleness, arrays) is
-// the plan package's job; the shell runner and the scheduler (template) runners
-// are Backends over this shared executor.
 package runner
 
 import (

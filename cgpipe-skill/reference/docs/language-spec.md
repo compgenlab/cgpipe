@@ -789,7 +789,7 @@ The default runner is `shell`, which **assembles the stale targets into one runn
 
 `-r graphviz` writes the dependency graph as Graphviz DOT to stdout (pipe to `dot -Tsvg`). `-r html` writes a **self-contained HTML status report** of the DAG to stdout: each output is colored by status — *done* (on disk), *running*/*queued* (its owning job is active in the scheduler, per the ledger), *failed* (owning job ended without producing it), or *pending* (not built). The report reads the ledger read-only, so it is safe to run while the pipeline is in flight.
 
-Both build the graph reachable from the goals (instantiating any wildcard rules along the way), not every declared target. Because a sample-sheet cohort ([§14](#14-reading-files-sample-sheets-scatter-and-gather)) is one graph, `-r graphviz`/`-r html` already render the whole cohort — scatter and gather — in a single document.
+Both build the graph reachable from the goals (instantiating any wildcard rules along the way), not every declared target. When an output has more than one rule, they show the rule a build would use — the first whose inputs can be satisfied ([§7.2](#72-multiple-definitions-for-one-output)) — and an input that doesn't exist yet is still drawn, as a source. Because a sample-sheet cohort ([§14](#14-reading-files-sample-sheets-scatter-and-gather)) is one graph, `-r graphviz`/`-r html` already render the whole cohort — scatter and gather — in a single document.
 
 ### 15.1 `cgp sub` — one-off submission
 Submits a single command as a job, using the same runners, settings, and ledger as a pipeline. The first token that is not a recognized option begins the command; everything from there until a bare `--` is the command, treated as a body (`${input}`/`${output}` substitute):
