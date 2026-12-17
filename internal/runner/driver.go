@@ -68,11 +68,12 @@ func Build(p *eval.Program, b Backend, opts Options) error {
 // Execute runs a plan's steps on the backend in order.
 func Execute(p *eval.Program, pl *plan.Plan, b Backend) error {
 	x := &executor{
-		prog:      p,
-		plan:      pl,
-		backend:   b,
-		jobID:     map[*eval.Target]string{},
-		arrayBase: map[*plan.ArrayGroup]string{},
+		prog:       p,
+		plan:       pl,
+		backend:    b,
+		jobID:      map[*eval.Target]string{},
+		arrayTask:  map[*eval.Target]string{},
+		reusedTask: map[*eval.Target]bool{},
 	}
 	for _, s := range pl.Steps {
 		var err error
@@ -100,8 +101,9 @@ type executor struct {
 	plan    *plan.Plan
 	backend Backend
 
-	jobID     map[*eval.Target]string     // job id per target run/submitted so far
-	arrayBase map[*plan.ArrayGroup]string // group → base array job id (when submitted as one array)
+	jobID      map[*eval.Target]string // job id per target run/submitted so far
+	arrayTask  map[*eval.Target]string // array member → base id of the scheduler array it was submitted in
+	reusedTask map[*eval.Target]bool   // array member reused from the ledger (not submitted this run)
 }
 
 // depEdge is a resolved dependency of a target: the wired job id and, for an
@@ -165,11 +167,13 @@ func (x *executor) reused(t *eval.Target, id string) {
 }
 
 // collapseFullArrayDeps turns dependency edges into the job-id list to wire. When
-// a consumer depends on a per-task id of *every* member of one array group (and
-// that group was submitted as a real scheduler array, so its base id is known),
-// the per-task ids are replaced with the array's single base id — one compact
-// directive (e.g. afterok:<arrayid>) instead of N task addresses, which schedulers
-// expand back to the same per-task edges.
+// a consumer depends on *every* member of one array group, the per-task ids of
+// the members submitted together in one scheduler array are replaced with that
+// array's base id — one compact directive (e.g. afterok:<arrayid>) instead of N
+// task addresses, which schedulers expand back to the same per-task edges. A
+// base id covers only the tasks submitted under it: members reused from the
+// ledger (tasks of an earlier array) keep their own ids, and a group split
+// across several submissions contributes one base id per submission.
 func (x *executor) collapseFullArrayDeps(edges []depEdge) []string {
 	seen := map[*plan.ArrayGroup]map[*eval.Target]bool{}
 	for _, e := range edges {
@@ -183,20 +187,15 @@ func (x *executor) collapseFullArrayDeps(edges []depEdge) []string {
 			seen[g][e.producer] = true
 		}
 	}
-	full := map[*plan.ArrayGroup]bool{}
-	for g, members := range seen {
-		if x.arrayBase[g] != "" && len(members) == len(g.Members) {
-			full[g] = true
-		}
-	}
 	var ids []string
-	added := map[*plan.ArrayGroup]bool{}
+	added := map[string]bool{}
 	for _, e := range edges {
 		if e.producer != nil {
-			if g := x.plan.ArrayOf[e.producer]; full[g] {
-				if !added[g] {
-					ids = append(ids, x.arrayBase[g])
-					added[g] = true
+			g := x.plan.ArrayOf[e.producer]
+			if base := x.arrayTask[e.producer]; base != "" && g != nil && len(seen[g]) == len(g.Members) {
+				if !added[base] {
+					ids = append(ids, base)
+					added[base] = true
 				}
 				continue
 			}
@@ -206,36 +205,49 @@ func (x *executor) collapseFullArrayDeps(edges []depEdge) []string {
 	return ids
 }
 
-// runArray submits an array step: it derives the shared afterok deps and any
-// element-wise aftercorr directive (arrayDepDirectives), then hands the members
-// to the backend as one array. Members the plan reused from the ledger keep
-// their existing job id and are not submitted.
+// arrayBatch is one submission of (part of) an array group: the members, and
+// the afterok / aftercorr ids they share.
+type arrayBatch struct {
+	members   []*eval.Target
+	deps      []string
+	aftercorr []string
+}
+
+// runArray submits an array step. Members the plan reused from the ledger keep
+// their existing job id and are not submitted. The rest are handed to the
+// backend as one array per batch (arrayBatches) — normally one, but an
+// element-wise dependency on a partly reused upstream array needs more.
 func (x *executor) runArray(s plan.Step) error {
 	g := s.Group
-	edges := map[*eval.Target][]depEdge{}
-	for _, m := range s.Members {
-		edges[m] = x.edges(s.MemberDeps[m])
-	}
-	deps, aftercorr, err := x.arrayDepDirectives(g, s.Members, edges)
-	if err != nil {
-		return err
-	}
-
 	ids := map[*eval.Target]string{}
+	index := map[*eval.Target]int{}
 	var submit []*eval.Target
-	var indices []int
 	for i, m := range s.Members {
 		if owner, ok := s.Reused[m]; ok {
 			x.reused(m, owner)
 			ids[m] = owner
+			x.reusedTask[m] = true
 			continue
 		}
 		submit = append(submit, m)
-		indices = append(indices, s.Indices[i])
+		index[m] = s.Indices[i]
 	}
-	if len(submit) > 0 {
+	edges := map[*eval.Target][]depEdge{}
+	for _, m := range submit {
+		edges[m] = x.edges(s.MemberDeps[m])
+	}
+	batches, err := x.arrayBatches(g, submit, edges)
+	if err != nil {
+		return err
+	}
+
+	for _, bt := range batches {
 		if ab, ok := x.backend.(arrayBackend); ok {
-			got, base, err := ab.SubmitArray(submit, indices, deps, aftercorr)
+			var indices []int
+			for _, m := range bt.members {
+				indices = append(indices, index[m])
+			}
+			got, base, err := ab.SubmitArray(bt.members, indices, bt.deps, bt.aftercorr)
 			if err != nil {
 				return err
 			}
@@ -243,15 +255,17 @@ func (x *executor) runArray(s plan.Step) error {
 				ids[m] = id
 			}
 			if base != "" {
-				x.arrayBase[g] = base
+				for _, m := range bt.members {
+					x.arrayTask[m] = base
+				}
 			}
 		} else {
 			// Backend without array support (shell, …): one submit per member.
-			if len(aftercorr) > 0 {
+			if len(bt.aftercorr) > 0 {
 				return fmt.Errorf("array %q: element-wise (aftercorr) dependencies need an array-capable scheduler", g.Name)
 			}
-			for _, m := range submit {
-				id, err := x.backend.Submit(m, deps)
+			for _, m := range bt.members {
+				id, err := x.backend.Submit(m, bt.deps)
 				if err != nil {
 					return err
 				}
@@ -271,12 +285,24 @@ func (x *executor) runArray(s plan.Step) error {
 	return nil
 }
 
-// arrayDepDirectives derives the dependency directives for an array group's stale
-// members. The common case is a single shared afterok set (scatter/gather), which
-// every member must agree on. An element-wise array→array edge — each member m
-// (index i) depending only on partner group A's task i — instead becomes one
-// aftercorr:<A> directive, with any remaining shared deps returned as afterok.
-func (x *executor) arrayDepDirectives(g *plan.ArrayGroup, stale []*eval.Target, edges map[*eval.Target][]depEdge) (deps []string, aftercorr []string, err error) {
+// arrayBatches splits the members of g to submit into submissions, each with its
+// dependency directives.
+//
+// The common case is one submission with a single shared afterok set
+// (scatter/gather), which every member must agree on.
+//
+// An element-wise array→array edge — each member m (index i) depending only on
+// partner group A's task i — becomes an aftercorr:<base> directive on A's array,
+// with any remaining shared deps as afterok. aftercorr pairs task i with task i
+// of the array named by <base>, so members are batched by the submission their
+// partner task belongs to. Members whose partner was reused from the ledger
+// (a task of an earlier array) can't be paired that way; they form one batch
+// with afterok on all of their partners' ids (each waits on every reused
+// partner — longer than strictly needed, never too short).
+func (x *executor) arrayBatches(g *plan.ArrayGroup, submit []*eval.Target, edges map[*eval.Target][]depEdge) ([]arrayBatch, error) {
+	if len(submit) == 0 {
+		return nil, nil
+	}
 	// elemEdge finds m's edge to an array partner (≠ g) at m's own index — the
 	// signature of an element-wise dependency. It must be the *only* edge into that
 	// partner: a member depending on every task of an upstream array is a broadcast
@@ -308,7 +334,7 @@ func (x *executor) arrayDepDirectives(g *plan.ArrayGroup, stale []*eval.Target, 
 	// A partner group must be element-wise for *every* member, and the same group.
 	var partner *plan.ArrayGroup
 	allElem := true
-	for _, m := range stale {
+	for _, m := range submit {
 		a, _ := elemEdge(m)
 		if a == nil {
 			allElem = false
@@ -317,54 +343,67 @@ func (x *executor) arrayDepDirectives(g *plan.ArrayGroup, stale []*eval.Target, 
 		if partner == nil {
 			partner = a
 		} else if partner != a {
-			return nil, nil, fmt.Errorf("array %q: element-wise dependencies on more than one array are not supported", g.Name)
+			return nil, fmt.Errorf("array %q: element-wise dependencies on more than one array are not supported", g.Name)
 		}
 	}
 
 	if allElem && partner != nil {
-		// Partner must cover every member's index, and must have been submitted as a
-		// real array (so it has a base id to wire the single aftercorr directive).
-		base := x.arrayBase[partner]
-		if base == "" {
-			return nil, nil, fmt.Errorf("array %q: aftercorr partner %q was not submitted as a scheduler array", g.Name, partner.Name)
-		}
-		partnerIdx := map[int]bool{}
-		for _, pm := range partner.Members {
-			partnerIdx[partner.Index[pm]] = true
-		}
-		// The remaining (non-element-wise) deps must be identical across members.
-		have := false
-		for _, m := range stale {
-			if !partnerIdx[g.Index[m]] {
-				return nil, nil, fmt.Errorf("array %q: aftercorr partner %q has no task at index %d", g.Name, partner.Name, g.Index[m])
-			}
+		// Batch by the partner task's submission: its array's base id, or "" for a
+		// partner reused from the ledger. A partner submitted in this run but not
+		// as a scheduler array (one job per element) has no base to pair with.
+		var batches []*arrayBatch
+		byBase := map[string]*arrayBatch{}
+		partnerIDs := map[*arrayBatch][]string{} // reused partners, for the "" batch
+		for _, m := range submit {
 			_, k := elemEdge(m)
+			pe := edges[m][k]
+			base := x.arrayTask[pe.producer]
+			if base == "" && !x.reusedTask[pe.producer] {
+				return nil, fmt.Errorf("array %q: aftercorr partner %q was not submitted as a scheduler array", g.Name, partner.Name)
+			}
 			rem := make([]depEdge, 0, len(edges[m]))
 			rem = append(rem, edges[m][:k]...)
 			rem = append(rem, edges[m][k+1:]...)
-			ids := x.collapseFullArrayDeps(rem)
-			if !have {
-				deps, have = ids, true
-			} else if !sameDeps(deps, ids) {
-				return nil, nil, fmt.Errorf("array %q: aftercorr members have differing non-element-wise dependencies", g.Name)
+			shared := x.collapseFullArrayDeps(rem)
+
+			bt := byBase[base]
+			if bt == nil {
+				bt = &arrayBatch{deps: shared}
+				if base != "" {
+					bt.aftercorr = []string{base}
+				}
+				byBase[base] = bt
+				batches = append(batches, bt)
+			} else if !sameDeps(bt.deps, shared) {
+				return nil, fmt.Errorf("array %q: aftercorr members have differing non-element-wise dependencies", g.Name)
+			}
+			bt.members = append(bt.members, m)
+			if base == "" {
+				partnerIDs[bt] = append(partnerIDs[bt], pe.id)
 			}
 		}
-		return deps, []string{base}, nil
+		out := make([]arrayBatch, 0, len(batches))
+		for _, bt := range batches {
+			b := *bt
+			b.deps = append(append([]string(nil), b.deps...), partnerIDs[bt]...)
+			out = append(out, b)
+		}
+		return out, nil
 	}
 
 	// No element-wise pattern: one array submission carries one afterok directive,
-	// so every stale member must resolve to the same dependency set.
-	have := false
-	for _, m := range stale {
+	// so every member must resolve to the same dependency set.
+	var deps []string
+	for i, m := range submit {
 		ids := x.collapseFullArrayDeps(edges[m])
-		if !have {
-			deps, have = ids, true
+		if i == 0 {
+			deps = ids
 		} else if !sameDeps(deps, ids) {
-			return nil, nil, fmt.Errorf("array %q has per-element dependencies (an element-wise array→array edge); "+
+			return nil, fmt.Errorf("array %q has per-element dependencies (an element-wise array→array edge); "+
 				"that needs aftercorr with matching index sets, or submit one job per target (drop job.array on one rule)", g.Name)
 		}
 	}
-	return deps, nil, nil
+	return []arrayBatch{{members: submit, deps: deps}}, nil
 }
 
 // sameDeps reports whether two dependency-id lists are equal as sets.

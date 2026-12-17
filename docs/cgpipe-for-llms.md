@@ -126,8 +126,9 @@ out1 out2 : in1 in2 {{
   on a fan-out rule and cgpipe submits all its elements as ONE scheduler array
   (slurm/batchq; sge/pbs → one job per element). Elements must be
   submission-compatible (same `job.*` but the index) with unique indices, else error.
-  A gather depends on the exact tasks (`afterok:<id>_<i>`); restarts submit only the
-  stale indices. Element-wise array→array (needs aftercorr) isn't supported yet.
+  A gather of every element depends on the array (`afterok:<id>`), of some elements on
+  those tasks (`afterok:<id>_<i>`); restarts submit only the stale indices. Element-wise
+  array→array uses `aftercorr:<id>` (slurm/batchq; sge/pbs error).
 - Body is raw shell: only `\$`/`\@` are special. `\$(cmd)` and `\${VAR}` defer to
   the job's shell (vs `$(cmd)`/`${var}` which cgpipe evaluates at render time).
 - **Inline conditional** for optional flags: `bwa ${if rg; "-R " + rg} ...`.

@@ -166,15 +166,32 @@ shift, so a dependency recorded for one run still lines up on the next.
 
 ### Dependencies
 
-A downstream **gather** that consumes the array depends on exactly the tasks it
-needs, by per-task id (`afterok:<arrayid>_<i>`, comma-joined on BatchQ). This is
-wired from the `output: input` edges as usual — you don't write it.
+A downstream **gather** is wired from the `output: input` edges as usual — you
+don't write it. One that consumes **every** element depends on the whole array by
+its base id (`afterok:<arrayid>`, which the scheduler expands to all tasks); one
+that consumes only **some** elements depends on exactly those tasks
+(`afterok:<arrayid>_<i>`, comma-joined on BatchQ).
 
 A dependent that is *itself an element-wise array* (task *i* depends on the matching
-upstream task *i*) needs the scheduler's `aftercorr`, which cgpipe does **not** wire
-yet — that case is a clear error today, with the fix being to drop `job.array` on
-one of the two rules (submitting it per-element). Whole-array→array and
-array→gather edges work now.
+upstream task *i*) is wired with the scheduler's `aftercorr`: one
+`aftercorr:<arrayid>` directive, which the scheduler pairs task by task. This needs an
+array-capable scheduler (SLURM, BatchQ); on SGE/PBS it is an error, and the fix is
+to drop `job.array` on one of the two rules.
+
+### Restarts with jobs still running
+
+With a [ledger](11-The_Ledger.md), a restart reuses array tasks that are still
+queued or running instead of submitting them again, and resubmits only the rest as
+a new array. Dependencies then point at both:
+
+- A gather over the whole array waits on the new array *and* on the reused tasks
+  (`afterok:<newid>:<oldid>_1:<oldid>_2`).
+- An element-wise dependent can't pair the reused tasks with the new array, so
+  cgpipe splits it into two submissions: the elements whose partner was
+  resubmitted use `aftercorr:<newid>`, and the elements whose partner was reused
+  wait on the reused tasks (`afterok:<oldid>_1:<oldid>_2`). Each of those waits on
+  every reused partner, not only its own — at worst a little longer than needed,
+  never too early.
 
 ### Scheduler support
 
@@ -186,9 +203,9 @@ array→gather edges work now.
 
 ### Not yet wired
 
-`aftercorr` for element-wise array→array edges and auto-deconstructing a mismatched
-dependent array on restart are planned follow-ups. For embarrassingly-parallel work
-today, `job.array` (with a gather) and `cgp sub --array` cover the common cases.
+Auto-deconstructing a mismatched dependent array on restart is a planned follow-up.
+For embarrassingly-parallel work today, `job.array` (with a gather) and
+`cgp sub --array` cover the common cases.
 
 To scatter a [sample sheet](13-Sample_Sheets.md) as an array, loop its rows with a
 counter and set `job.array` to the index:
