@@ -1,0 +1,14 @@
+# -explain lists the jobs that would run and why, and runs nothing. Only raw.txt
+# exists (.files/), so a.txt is built because its output is missing, and each
+# job downstream because its input will be rebuilt. ref.txt is on disk, so it
+# needs no job.
+a.txt: raw.txt {{
+    cp ${input} ${output}
+}}
+b.txt: a.txt {{
+    cp ${input} ${output}
+}}
+c.txt: b.txt ref.txt {{
+    cat ${input} > ${output}
+}}
+@default: c.txt

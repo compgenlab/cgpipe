@@ -50,6 +50,12 @@ type Options struct {
 	// from a prior run / earlier stage (see plan.Options).
 	Ledger   plan.Ledger
 	IsActive func(jobID string) bool
+	// Pending: outputs an earlier workflow stage will produce (see plan.Options).
+	Pending map[string]plan.Pending
+	// Produced, when non-nil, is filled with every output of a job this build
+	// ran, submitted or reused, mapped to its job id ("" when the backend has
+	// none) — so a workflow can hand it to later stages as Pending.
+	Produced map[string]string
 }
 
 // Build plans the program's goals and executes the plan on the backend.
@@ -57,16 +63,18 @@ func Build(p *eval.Program, b Backend, opts Options) error {
 	pl, err := plan.Build(p, plan.Options{
 		Goals: opts.Goals, Dir: opts.Dir, Cache: opts.Cache,
 		Force: opts.Force, IgnoreMtime: opts.IgnoreMtime,
-		Ledger: opts.Ledger, IsActive: opts.IsActive,
+		Ledger: opts.Ledger, IsActive: opts.IsActive, Pending: opts.Pending,
 	})
 	if err != nil {
 		return err
 	}
-	return Execute(p, pl, b)
+	return Execute(p, pl, b, opts.Produced)
 }
 
-// Execute runs a plan's steps on the backend in order.
-func Execute(p *eval.Program, pl *plan.Plan, b Backend) error {
+// Execute runs a plan's steps on the backend in order. When produced is
+// non-nil, it is filled with each output of a job that ran (or was reused) →
+// that job's id.
+func Execute(p *eval.Program, pl *plan.Plan, b Backend, produced map[string]string) error {
 	x := &executor{
 		prog:       p,
 		plan:       pl,
@@ -91,6 +99,13 @@ func Execute(p *eval.Program, pl *plan.Plan, b Backend) error {
 		}
 		if err != nil {
 			return err
+		}
+	}
+	if produced != nil {
+		for t := range pl.Why { // every target planned to run or be reused
+			for _, o := range t.Outputs {
+				produced[o] = x.jobID[t]
+			}
 		}
 	}
 	return nil

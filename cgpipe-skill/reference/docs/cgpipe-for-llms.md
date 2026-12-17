@@ -60,7 +60,8 @@ block still take effect outside it. Write handles auto-close on scope exit.
 `--flag` (bare) → `flag = true`; `--hp-dist` → `hp_dist` (hyphens→underscores);
 repeat → list (`--x a --x b` → `["a","b"]`). Put the file before a trailing bare
 flag. Guard required vars: `if !sample { print "ERROR: --sample required"; exit 1 }`.
-(Single-hyphen args like `-dr`, `-r`, `-force`, `-ignore-mtime` are cgpipe's own options.)
+(Single-hyphen args like `-dr`, `-explain`, `-r`, `-force`, `-ignore-mtime` are cgpipe's own options;
+`-explain` lists the jobs that would run and why, and runs nothing.)
 
 ## Operators & expressions
 Arithmetic `+ - * / % **` (`**` power, right-assoc; `/` is int division unless a

@@ -24,6 +24,9 @@ type Options struct {
 	Out         io.Writer   // emitted script / dry-run output (default os.Stdout)
 	Stdout      io.Writer   // job stdout when executing (default os.Stdout)
 	Stderr      io.Writer   // job stderr when executing (default os.Stderr)
+	// Pending / Produced thread a workflow's stages together (see runner.Options).
+	Pending  map[string]plan.Pending
+	Produced map[string]string
 }
 
 // Run builds the program's goals with the local shell. By default it assembles
@@ -36,7 +39,8 @@ func Run(p *eval.Program, opts Options) error {
 	if b.emit {
 		fmt.Fprint(opts.Out, "#!/usr/bin/env bash\nset -euo pipefail\n\n")
 	}
-	return runner.Build(p, b, runner.Options{Goals: opts.Goals, Dir: opts.Dir, Cache: opts.Cache, Force: opts.Force, IgnoreMtime: opts.IgnoreMtime})
+	return runner.Build(p, b, runner.Options{Goals: opts.Goals, Dir: opts.Dir, Cache: opts.Cache, Force: opts.Force, IgnoreMtime: opts.IgnoreMtime,
+		Pending: opts.Pending, Produced: opts.Produced})
 }
 
 // SubmitOne renders a single target (used by `cgp sub`). Unlike the pipeline

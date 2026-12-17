@@ -464,6 +464,13 @@ type Options struct {
 	Pipeline    string      // pipeline filename, recorded in the ledger
 	Cache       *plan.Cache // run-scoped stat cache (a path is stat'd once per run)
 	Out         io.Writer   // submission scripts (dry-run) and job-id output
+	// Pending / Produced thread a workflow's stages together (see runner.Options).
+	Pending  map[string]plan.Pending
+	Produced map[string]string
+	// DrySeq, when set, numbers dry-run job ids (dryrun.N) across runs that share
+	// it — a workflow's stages — so a later stage's dependency on an earlier
+	// stage's job names a unique id. nil numbers from 1 per run.
+	DrySeq *int
 }
 
 // Run builds the program's goals by submitting stale targets to the scheduler.
@@ -473,7 +480,8 @@ func Run(p *eval.Program, sch Scheduler, opts Options) error {
 		return err
 	}
 	defer b.closeLedger()
-	ro := runner.Options{Goals: opts.Goals, Dir: opts.Dir, Cache: opts.Cache, Force: opts.Force, IgnoreMtime: opts.IgnoreMtime}
+	ro := runner.Options{Goals: opts.Goals, Dir: opts.Dir, Cache: opts.Cache, Force: opts.Force, IgnoreMtime: opts.IgnoreMtime,
+		Pending: opts.Pending, Produced: opts.Produced}
 	if b.ledger != nil {
 		// Cross-run reuse / dependencies: the plan asks the ledger who owns an
 		// output and this scheduler whether that job is still active.
@@ -971,9 +979,13 @@ func (b *backend) shExec(label, body string) (string, error) {
 
 func (b *backend) submitScript(label, script string) (string, error) {
 	if b.opts.DryRun {
-		b.dryN++
-		fmt.Fprintf(b.opts.Out, "# [dryrun.%d] %s\n%s\n", b.dryN, label, script)
-		return fmt.Sprintf("dryrun.%d", b.dryN), nil
+		seq := &b.dryN
+		if b.opts.DrySeq != nil {
+			seq = b.opts.DrySeq
+		}
+		*seq++
+		fmt.Fprintf(b.opts.Out, "# [dryrun.%d] %s\n%s\n", *seq, label, script)
+		return fmt.Sprintf("dryrun.%d", *seq), nil
 	}
 	args := append([]string{}, b.sch.SubCmd...)
 	if b.globalHold {

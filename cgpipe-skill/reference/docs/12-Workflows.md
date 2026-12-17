@@ -63,14 +63,21 @@ The `call` stage's `--bam ${align.bam}` resolved to `aligned.bam` — the file t
 
 ## Cross-stage dependencies
 
-How a later stage waits for an earlier one depends on the runner:
+Each stage hands the next the outputs it will produce, with the jobs that produce
+them, so a later stage waits on an earlier one without any setup:
 
-- **Shell runner:** each stage completes before the next begins, so the later stage
-  simply reads the earlier stage's files. No coordination needed.
 - **Scheduler runner:** an earlier stage's jobs may still be *queued* when a later
-  stage submits. The cross-stage `afterok` wiring is resolved through the
-  [ledger](11-The_Ledger.md#cross-run-and-cross-stage-reuse) — so a scheduler
-  workflow wants `cgp.ledger` configured.
+  stage submits. The later stage's jobs get `afterok` on them directly
+  (`afterok:<id>`).
+- **Shell runner:** the stages' scripts are written out in order, so running them
+  in sequence reads each earlier stage's files. (With `cgp.runner.shell.autoexec`,
+  each stage simply runs before the next.)
+- **`-dr` and `-explain`:** nothing runs, but a later stage still knows its input
+  is coming, so the whole workflow can be previewed.
+
+The [ledger](11-The_Ledger.md#cross-run-and-cross-stage-reuse) still matters
+across separate invocations: re-running a workflow while its earlier stages' jobs
+are still queued reuses them instead of resubmitting.
 
 ## Export validation catches typos
 

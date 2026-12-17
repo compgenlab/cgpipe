@@ -1,0 +1,5 @@
+# §13.3 Cross-stage dependencies without a ledger: the post stage's job depends
+# on the align stage's job (afterok:1001), handed on directly from stage to
+# stage. (Across separate invocations, the ledger is still what links runs.)
+stage align wf-align.cgp --sample s1
+stage post  wf-post.cgp  --bam ${align.bam}

@@ -543,7 +543,7 @@ When timestamps can't be trusted (data restored from an archive, files copied wi
 Because staleness is mtime-based and cgpipe tracks ownership, **not** job success (only the scheduler knows that), a job killed mid-write can leave a half-written output that looks current and is skipped on restart. The recommended user-level guard is to write atomically — emit to a temp path and `mv` into place only on success (`cmd > ${output}.tmp && mv ${output}.tmp ${output}`) — so the final filename never exists in a partial state. This is an idiom, not a built-in: correctness depends on the temp and final paths sharing a filesystem and on a partial write being meaningful for the format, neither of which cgpipe can assume generically.
 
 ### 10.5 Cross-run and cross-stage reuse
-When a ledger is configured and a scheduler runner is in use, an input that has **no in-run producer** and **isn't on disk yet** is looked up in the ledger: if its owning job is still active (per `squeue`/`qstat`), the new work is wired as a scheduler dependency (`afterok:<id>`) of that in-flight job instead of being treated as a "no rule to make" error or duplicated. This is what makes re-running a pipeline before it has finished safe, and it is also how a later workflow [stage](#13-workflows-stage-and-export) waits on a file an earlier stage's jobs are still queued to produce. With the shell runner each job has already completed (the file exists), so the lookup is unnecessary.
+When a ledger is configured and a scheduler runner is in use, an input that has **no in-run producer** and **isn't on disk yet** is looked up in the ledger: if its owning job is still active (per `squeue`/`qstat`), the new work is wired as a scheduler dependency (`afterok:<id>`) of that in-flight job instead of being treated as a "no rule to make" error or duplicated. This is what makes re-running a pipeline (or a [workflow](#13-workflows-stage-and-export)) before it has finished safe. (Within one workflow invocation, a later stage learns of an earlier stage's jobs directly — [§13.3](#133-cross-stage-dependencies).) With the shell runner each job has already completed (the file exists), so the lookup is unnecessary.
 
 Each "is this owning job still active?" probe shells out to the scheduler and is **memoized per run** (a job owning many outputs, or every task of an array, is probed once) and **time-bounded** so a slow or hung scheduler cannot stall the run — a probe that exceeds the bound is treated as "not active" (the job is resubmitted). The bound defaults to 30s, overridable with `CGP_PROBE_TIMEOUT` (whole seconds; `0` disables it). `-debug 3` traces each probe and its result.
 
@@ -673,7 +673,7 @@ A stage pipeline exposes values to the workflow with a top-level `export name = 
 When `align.cgp` runs standalone, `export` does nothing. When it runs as the `align` stage, its exported `bam` becomes `${align.bam}` in the workflow, available to later stages. `export` is therefore non-invasive: adding the lines does not change standalone behavior.
 
 ### 13.3 Cross-stage dependencies
-With the shell runner each stage completes before the next begins, so a later stage simply reads the earlier stage's files. With a scheduler runner an earlier stage's jobs may still be queued when a later stage submits; the cross-stage `afterok` wiring is resolved through the ledger ([§10.5](#105-cross-run-and-cross-stage-reuse)), so a scheduler workflow wants `cgp.ledger` configured.
+Each stage is planned on its own, after the stages before it have run or submitted. Its inputs may not exist yet: an earlier stage's jobs may still be queued (scheduler runners), or nothing has run at all (`-dr`, `-explain`, or the shell runner, which emits a script rather than running it — unless `cgp.runner.shell.autoexec` is set). So each stage hands the next the outputs it ran, submitted or reused, with their job ids. A later stage treats such an input as coming — never a "no rule to make" error — and depends on the job that produces it (`afterok:<id>`; under `-dr`, the dry-run id, numbered uniquely across the stages). This needs no ledger. The ledger ([§10.5](#105-cross-run-and-cross-stage-reuse)) is still what links *separate* invocations, e.g. re-running a workflow while its earlier stages' jobs are still queued.
 
 ### 13.4 Export validation
 References to stage exports are checked two ways:
@@ -782,10 +782,21 @@ The default runner is `shell`, which **assembles the stale targets into one runn
 |--------|---------|
 | `-h`, `--help` | Help. With a pipeline file (in any position), prints that script's help text ([§1.3](#13-comments-and-help-text)); with no file, prints cgpipe's own help. (`--help=value` is still an ordinary script variable.) |
 | `-dr` | Dry run — render the scripts instead of executing/submitting. |
+| `-explain` | List the jobs that would run, in order, and why — then stop, without rendering, running or submitting anything. See below. |
 | `-force` | Rebuild every target in the goal graph, ignoring staleness ([§10.4](#104-restart)). |
 | `-ignore-mtime` | Existence-only staleness: rerun a job only if an output is missing or an upstream job runs; timestamps aren't compared ([§10.4](#104-restart)). Also `cgp.ignore_mtime`. |
 | `-r NAME` | Runner: `shell` (default), `slurm`, `sge`, `pbs`, `batchq`, `graphviz`, `html` (also `cgp.runner`). |
 | `-debug N` | Trace what the interpreter and runner are doing, to stderr (off by default). `N` is 1–5 — higher prints more (phases → DAG resolution → submits and scheduler probes → interpreter detail). Also via `CGP_DEBUG=N`. |
+
+`-explain` plans the build exactly as a real run would and prints the plan. Each job that would run gets a `why:` line, with the first reason found: an output is missing, an input is newer than an output (through a missing temp output, it names the real newer file), an input will be rebuilt or is still being built by an active ledger job, `-force`, or a missing temp output that a later job needs ([§7.5](#75-temporary-outputs-)). An `after:` line lists what the job waits on. A job whose output is owned by an active ledger job is listed as `reuse`. Up-to-date targets are not listed. With a scheduler runner and `cgp.ledger`, the ledger is read (read-only) and the scheduler asked which owners are still active, as a real run does; with the shell runner there are no ledger lookups. On a workflow, each stage is explained in turn, and a later stage's input that an earlier stage would produce is shown as coming from that stage ([§13.3](#133-cross-stage-dependencies)).
+
+    $ cgp -explain pipeline.cgp
+    run a.txt
+        why: output a.txt is missing
+    run b.txt
+        why: input a.txt will be rebuilt
+        after: a.txt
+    2 jobs to run
 
 `-r graphviz` writes the dependency graph as Graphviz DOT to stdout (pipe to `dot -Tsvg`). `-r html` writes a **self-contained HTML status report** of the DAG to stdout: each output is colored by status — *done* (on disk), *running*/*queued* (its owning job is active in the scheduler, per the ledger), *failed* (owning job ended without producing it), or *pending* (not built). The report reads the ledger read-only, so it is safe to run while the pipeline is in flight.
 

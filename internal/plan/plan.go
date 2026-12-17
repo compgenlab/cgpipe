@@ -38,6 +38,20 @@ type Options struct {
 	// (queued or running). Answers are memoized per plan. nil treats every owner
 	// as active.
 	IsActive func(jobID string) bool
+	// Pending lists outputs that an earlier stage of the same workflow will
+	// produce (output → its producer). Such an input is treated as coming,
+	// like one owned by an active ledger job: a dependency on the producing job
+	// when it has an id, and never a "no rule to make" error. It is checked
+	// before the ledger, and works without one (under -dr, the shell runner, or
+	// a scheduler run with no ledger, where an earlier stage's outputs exist
+	// only once its jobs run).
+	Pending map[string]Pending
+}
+
+// Pending is an output an earlier workflow stage will produce.
+type Pending struct {
+	Stage string // the stage's name
+	JobID string // the job that produces it ("" when there is none, e.g. the shell runner)
 }
 
 // Ledger is the read side of the job ledger the plan needs: which job last
@@ -101,6 +115,10 @@ type ArrayGroup struct {
 type Plan struct {
 	Steps   []Step
 	ArrayOf map[*eval.Target]*ArrayGroup // array members → their group
+	// Why records, for every target in a step, why it runs (or why it would run,
+	// for a reused one): e.g. "output a.txt is missing", "input a.txt is newer
+	// than output b.txt". Read by -explain.
+	Why map[*eval.Target]string
 }
 
 // Build resolves the program's goals and plans the stale targets in dependency
@@ -199,7 +217,8 @@ func newWalker(p *eval.Program, opts Options) *walker {
 		done:          map[*eval.Target]bool{},
 		arrayDone:     map[*ArrayGroup]bool{},
 		active:        map[string]bool{},
-		plan:          &Plan{ArrayOf: map[*eval.Target]*ArrayGroup{}},
+		pullWhy:       map[*eval.Target]string{},
+		plan:          &Plan{ArrayOf: map[*eval.Target]*ArrayGroup{}, Why: map[*eval.Target]string{}},
 	}
 	for _, t := range p.Targets {
 		// A target with no outputs is opportunistic: it runs after the goals, only
@@ -247,6 +266,8 @@ func Goals(p *eval.Program, goals []string) []string {
 type resolved struct {
 	willRun bool
 	eff     int64
+	effFrom string // the file eff is the mtime of (an input, when no output exists)
+	why     string // when willRun: the first reason found
 }
 
 type walker struct {
@@ -268,8 +289,9 @@ type walker struct {
 	resolving map[*eval.Target]bool
 	done      map[*eval.Target]bool // pulled into the plan (planned, or considered as an array member)
 
-	arrayDone map[*ArrayGroup]bool // group already planned
-	active    map[string]bool      // memoized IsActive answers
+	arrayDone map[*ArrayGroup]bool    // group already planned
+	active    map[string]bool         // memoized IsActive answers
+	pullWhy   map[*eval.Target]string // why an up-to-date target is pulled anyway (temp look-through)
 }
 
 func (w *walker) emit(s Step) { w.plan.Steps = append(w.plan.Steps, s) }
@@ -305,6 +327,10 @@ func (w *walker) activeOwner(output string) (string, bool) {
 // external reports an active ledger job (from a prior run or an earlier stage
 // whose jobs are still queued) that will produce input.
 func (w *walker) external(in string) (string, bool) {
+	if p, ok := w.opts.Pending[in]; ok {
+		debug.Logf(3, "external dep: %s pending from stage %s (job %q)", in, p.Stage, p.JobID)
+		return p.JobID, true
+	}
 	owner, ok := w.activeOwner(in)
 	if ok {
 		debug.Logf(3, "external dep: %s owned by active job %s", in, owner)
@@ -364,6 +390,7 @@ func (w *walker) pull(t *eval.Target) error {
 	if !t.HasBody {
 		return nil // bodyless aggregator
 	}
+	w.plan.Why[t] = w.why(t)
 	if owner, ok := w.reuseOwner(t); ok {
 		debug.Logf(2, "reuse %s: owned by active job %s", Label(t), owner)
 		w.emit(Step{Kind: Reuse, Target: t, JobID: owner})
@@ -396,6 +423,11 @@ func (w *walker) collectDeps(t *eval.Target) ([]Dep, error) {
 			return nil, err
 		}
 		if sub.willRun || !w.statExists(in) {
+			if !sub.willRun {
+				if _, ok := w.pullWhy[pt]; !ok {
+					w.pullWhy[pt] = fmt.Sprintf("temp output %s is missing and %s needs it", in, Label(t))
+				}
+			}
 			if err := w.pull(pt); err != nil {
 				return nil, err
 			}
@@ -470,6 +502,7 @@ func (w *walker) pullArrayGroup(g *ArrayGroup) error {
 			continue
 		}
 		step.MemberDeps[m] = deps
+		w.plan.Why[m] = w.why(m)
 		if owner, ok := w.reuseOwner(m); ok {
 			step.Reused[m] = owner
 		}
@@ -482,6 +515,23 @@ func (w *walker) pullArrayGroup(g *ArrayGroup) error {
 	debug.Logf(2, "array %s: %d/%d member(s) to submit (indices %v)", g.Name, len(step.Members), len(g.Members), step.Indices)
 	w.emit(step)
 	return nil
+}
+
+// why says why a target pulled into the plan runs: the reason it is stale, or,
+// for an up-to-date target, the missing (temp) output a downstream needs.
+func (w *walker) why(t *eval.Target) string {
+	if res, ok := w.memo[t]; ok && res.willRun {
+		return res.why
+	}
+	if r, ok := w.pullWhy[t]; ok {
+		return r
+	}
+	for _, o := range t.Outputs {
+		if !w.statExists(o) {
+			return fmt.Sprintf("temp output %s is missing", o)
+		}
+	}
+	return ""
 }
 
 // outputsPresent reports whether every one of t's outputs is on disk.
@@ -505,7 +555,10 @@ func (w *walker) resolve(t *eval.Target) (resolved, error) {
 	defer delete(w.resolving, t)
 
 	var inNewest int64
+	newestIn := ""   // the input with mtime inNewest, as shown in a reason
+	newestFile := "" // the file behind it (differs through a missing temp output)
 	anyInputRebuilt := false
+	why := "" // the first reason t must run
 	for _, in := range t.Inputs {
 		if pt := w.producerFor(in); pt != nil {
 			sub, err := w.resolve(pt)
@@ -513,9 +566,21 @@ func (w *walker) resolve(t *eval.Target) (resolved, error) {
 				return resolved{}, err
 			}
 			if sub.willRun {
+				if !anyInputRebuilt {
+					if owner, ok := w.reuseOwner(pt); ok {
+						why = fmt.Sprintf("input %s is still being built by active job %s", in, owner)
+					} else {
+						why = fmt.Sprintf("input %s will be rebuilt", in)
+					}
+				}
 				anyInputRebuilt = true
 			} else if sub.eff > inNewest {
-				inNewest = sub.eff
+				inNewest, newestIn, newestFile = sub.eff, in, in
+				if sub.effFrom != "" && sub.effFrom != in {
+					// in is a missing temp output: its mtime stands in for its inputs'
+					newestIn = fmt.Sprintf("%s (through temp %s)", sub.effFrom, in)
+					newestFile = sub.effFrom
+				}
 			}
 			continue
 		}
@@ -523,23 +588,37 @@ func (w *walker) resolve(t *eval.Target) (resolved, error) {
 		if !ok {
 			// Not on disk and no in-build producer: maybe a prior run / earlier stage
 			// will produce it (tracked in the ledger). Treat it as a rebuilt input.
-			if _, ext := w.external(in); ext {
+			if owner, ext := w.external(in); ext {
+				if !anyInputRebuilt {
+					if p, ok := w.opts.Pending[in]; ok {
+						why = fmt.Sprintf("input %s will be produced by stage %s", in, p.Stage)
+						if p.JobID != "" {
+							why += " (job " + p.JobID + ")"
+						}
+					} else {
+						why = fmt.Sprintf("input %s is not built yet (owned by active job %s)", in, owner)
+					}
+				}
 				anyInputRebuilt = true
 				continue
 			}
 			return resolved{}, fmt.Errorf("no rule to make %q (needed by %v)", in, t.Outputs)
 		}
 		if m > inNewest {
-			inNewest = m
+			inNewest, newestIn, newestFile = m, in, in
 		}
 	}
 
 	// -force rebuilds every target in the goal graph regardless of mtime/existence.
 	willRun := anyInputRebuilt || w.opts.Force
+	if !anyInputRebuilt && w.opts.Force {
+		why = "forced (-force)"
+	}
 	if !willRun {
 		for _, o := range t.Outputs {
 			if !t.Temp[o] && !w.statExists(o) {
 				willRun = true
+				why = fmt.Sprintf("output %s is missing", o)
 				break
 			}
 		}
@@ -550,6 +629,7 @@ func (w *walker) resolve(t *eval.Target) (resolved, error) {
 		for _, o := range t.Outputs {
 			if m, ok := w.statMtime(o); ok && m < inNewest {
 				willRun = true
+				why = fmt.Sprintf("input %s is newer than output %s", newestIn, o)
 				break
 			}
 		}
@@ -559,21 +639,23 @@ func (w *walker) resolve(t *eval.Target) (resolved, error) {
 		debug.Logf(2, "resolve %s: willRun=%v (inputs-rebuilt=%v force=%v ignore-mtime=%v)", Label(t), willRun, anyInputRebuilt, w.opts.Force, w.opts.IgnoreMtime)
 	}
 	res := resolved{willRun: willRun}
+	if willRun {
+		res.why = why
+	}
 	if !willRun {
 		minOut := int64(math.MaxInt64)
-		any := false
+		minFrom := ""
 		for _, o := range t.Outputs {
 			if m, ok := w.statMtime(o); ok {
-				any = true
 				if m < minOut {
-					minOut = m
+					minOut, minFrom = m, o
 				}
 			}
 		}
-		if any {
-			res.eff = minOut
+		if minFrom != "" {
+			res.eff, res.effFrom = minOut, minFrom
 		} else {
-			res.eff = inNewest
+			res.eff, res.effFrom = inNewest, newestFile
 		}
 	}
 	w.memo[t] = res

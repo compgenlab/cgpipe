@@ -1,0 +1,24 @@
+# -explain with a scheduler runner and a ledger checks active jobs exactly as a
+# real run would, but submits nothing (no submit captures). call tasks 1 and 2
+# are still running from the seeding run (setup.sh: array 501, .responses/
+# reports 501_1 and 501_2 active), so they are reused; filt tasks 1 and 2 wait
+# on them.
+cgp.ledger = "led"
+chroms = ["chr1", "chr2", "chr3"]
+outs   = []
+for c in chroms with i {
+    outs += "filt.${c}.vcf"
+    calls.${c}.vcf: aligned.bam {{
+        job.array = i
+        job.name  = "call"
+        --
+        call_variants --region ${c} ${input} > ${output}
+    }}
+    filt.${c}.vcf: calls.${c}.vcf {{
+        job.array = i
+        job.name  = "filt"
+        --
+        filter ${input} > ${output}
+    }}
+}
+@default: @{outs}
