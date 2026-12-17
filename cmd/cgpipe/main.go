@@ -20,7 +20,7 @@ import (
 	"github.com/compgenlab/cgpipe/internal/eval"
 	"github.com/compgenlab/cgpipe/internal/ledger"
 	"github.com/compgenlab/cgpipe/internal/parser"
-	"github.com/compgenlab/cgpipe/internal/runner"
+	"github.com/compgenlab/cgpipe/internal/plan"
 	"github.com/compgenlab/cgpipe/internal/runner/graphviz"
 	"github.com/compgenlab/cgpipe/internal/runner/report"
 	"github.com/compgenlab/cgpipe/internal/runner/sched"
@@ -295,12 +295,12 @@ func run(args []string) int {
 		return 1
 	}
 
-	return runPipeline(f, file, cfgs, vars, goals, runnerName, dryRun, force, ignoreMtime, runner.NewCache())
+	return runPipeline(f, file, cfgs, vars, goals, runnerName, dryRun, force, ignoreMtime, plan.NewCache())
 }
 
 // runPipeline evaluates the (already-parsed) pipeline with the given variables
 // and runs it through the selected runner, sharing the stat cache.
-func runPipeline(f *ast.File, file string, cfgs []eval.ConfigFile, vars map[string]eval.Value, goals []string, runnerName string, dryRun, force, ignoreMtime bool, cache *runner.Cache) int {
+func runPipeline(f *ast.File, file string, cfgs []eval.ConfigFile, vars map[string]eval.Value, goals []string, runnerName string, dryRun, force, ignoreMtime bool, cache *plan.Cache) int {
 	prog, err := eval.Run(f, eval.Options{File: file, Configs: cfgs, Vars: vars, DryRun: dryRun})
 	if err != nil {
 		var ex *eval.ExitError
@@ -317,7 +317,7 @@ func runPipeline(f *ast.File, file string, cfgs []eval.ConfigFile, vars map[stri
 }
 
 // dispatchRun runs an evaluated program through the selected runner.
-func dispatchRun(prog *eval.Program, file string, goals []string, runnerName string, dryRun, force, ignoreMtime bool, cache *runner.Cache) int {
+func dispatchRun(prog *eval.Program, file string, goals []string, runnerName string, dryRun, force, ignoreMtime bool, cache *plan.Cache) int {
 	// cgp.ignore_mtime (script/config) turns on existence-only staleness; the
 	// -ignore-mtime flag turns it on regardless.
 	if v, ok := prog.Get("cgp.ignore_mtime"); ok && eval.Truthy(v) {
@@ -503,7 +503,7 @@ func orchestrate(wf *eval.Program, cfgs []eval.ConfigFile, runnerName string, dr
 			fmt.Fprintf(os.Stderr, "cgp: stage %s: %v\n", name, err)
 			return 1
 		}
-		if code := dispatchRun(subProg, subfile, nil, runnerName, dryRun, force, ignoreMtime, runner.NewCache()); code != 0 {
+		if code := dispatchRun(subProg, subfile, nil, runnerName, dryRun, force, ignoreMtime, plan.NewCache()); code != 0 {
 			return code
 		}
 		for k, v := range subProg.Exports {

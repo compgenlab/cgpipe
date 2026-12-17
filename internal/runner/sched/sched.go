@@ -22,6 +22,7 @@ import (
 	"github.com/compgenlab/cgpipe/internal/debug"
 	"github.com/compgenlab/cgpipe/internal/eval"
 	"github.com/compgenlab/cgpipe/internal/ledger"
+	"github.com/compgenlab/cgpipe/internal/plan"
 	"github.com/compgenlab/cgpipe/internal/runner"
 )
 
@@ -460,9 +461,9 @@ type Options struct {
 	// IgnoreMtime: existence-only staleness (no output-older-than-input check)
 	IgnoreMtime bool
 	Dir         string
-	Pipeline    string        // pipeline filename, recorded in the ledger
-	Cache       *runner.Cache // run-scoped stat cache (a path is stat'd once per run)
-	Out         io.Writer     // submission scripts (dry-run) and job-id output
+	Pipeline    string      // pipeline filename, recorded in the ledger
+	Cache       *plan.Cache // run-scoped stat cache (a path is stat'd once per run)
+	Out         io.Writer   // submission scripts (dry-run) and job-id output
 }
 
 // Run builds the program's goals by submitting stale targets to the scheduler.
@@ -667,7 +668,7 @@ func (b *backend) PostSubmit(job *eval.Target, jobID string) error {
 		return err
 	}
 	if b.opts.DryRun {
-		fmt.Fprintf(b.opts.Out, "# [postsubmit %s] %s\n%s\n", jobID, runner.Label(job), body)
+		fmt.Fprintf(b.opts.Out, "# [postsubmit %s] %s\n%s\n", jobID, plan.Label(job), body)
 		return nil
 	}
 	cmd := exec.Command(b.shell, "-c", body)
@@ -675,7 +676,7 @@ func (b *backend) PostSubmit(job *eval.Target, jobID string) error {
 	cmd.Stdout = b.opts.Out
 	cmd.Stderr = b.opts.Out
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("@postsubmit (%s): %w", runner.Label(job), err)
+		return fmt.Errorf("@postsubmit (%s): %w", plan.Label(job), err)
 	}
 	return nil
 }
@@ -710,7 +711,7 @@ func (b *backend) Submit(t *eval.Target, deps []string) (string, error) {
 	// Cross-run reuse: if an existing job still owns any of this target's outputs
 	// and is still active in the scheduler, depend on it instead of resubmitting.
 	if owner, ok := b.reuseActiveOwner(t); ok {
-		fmt.Fprintf(b.opts.Out, "# reuse: %s already owned by active job %s\n", runner.Label(t), owner)
+		fmt.Fprintf(b.opts.Out, "# reuse: %s already owned by active job %s\n", plan.Label(t), owner)
 		return owner, nil
 	}
 
@@ -722,7 +723,7 @@ func (b *backend) Submit(t *eval.Target, deps []string) (string, error) {
 	// it (the usual choice for @setup/@teardown — e.g. mkdir). No scheduler job,
 	// so no job id and nothing recorded in the ledger.
 	if v, ok := vars["job.shexec"]; ok && eval.Truthy(v) {
-		return b.shExec(runner.Label(t), body)
+		return b.shExec(plan.Label(t), body)
 	}
 	// An integer job.array is a pipeline array-membership marker (the element's task
 	// index), consumed by the driver/SubmitArray — a lone target is not an array, so
@@ -743,7 +744,7 @@ func (b *backend) Submit(t *eval.Target, deps []string) (string, error) {
 		}
 		return "", fmt.Errorf("runner %s: rendering template (%s): %w", b.sch.Name, src, err)
 	}
-	id, err := b.submitScript(runner.Label(t), script)
+	id, err := b.submitScript(plan.Label(t), script)
 	if err != nil {
 		return "", err
 	}
@@ -812,7 +813,7 @@ func (b *backend) SubmitArray(members []*eval.Target, indices []int, deps, after
 	if b.sch.ArrayTaskVar == "" {
 		if len(aftercorr) > 0 {
 			return nil, "", fmt.Errorf("array %q: element-wise (aftercorr) dependencies need an array-capable scheduler (this is %s)",
-				runner.Label(members[0]), b.sch.Name)
+				plan.Label(members[0]), b.sch.Name)
 		}
 		out := make(map[*eval.Target]string, len(members))
 		for _, m := range members {
@@ -840,7 +841,7 @@ func (b *backend) SubmitArray(members []*eval.Target, indices []int, deps, after
 		// Restart reuse: a member already owned by an active job is not
 		// resubmitted; it's excluded from the array and kept by its existing id.
 		if owner, ok := b.reuseActiveOwner(m); ok {
-			fmt.Fprintf(b.opts.Out, "# reuse: %s already owned by active job %s\n", runner.Label(m), owner)
+			fmt.Fprintf(b.opts.Out, "# reuse: %s already owned by active job %s\n", plan.Label(m), owner)
 			out[m] = owner
 			continue
 		}
@@ -856,7 +857,7 @@ func (b *backend) SubmitArray(members []*eval.Target, indices []int, deps, after
 			return nil, "", fmt.Errorf("array %q: element %q is not submission-compatible with the first element "+
 				"(differing job.* settings) — all array tasks share one set of resources/name; "+
 				"split the divergent element out or drop job.array",
-				runner.Label(members[0]), runner.Label(m))
+				plan.Label(members[0]), plan.Label(m))
 		}
 		elems = append(elems, elem{m, indices[i], body})
 	}
@@ -896,7 +897,7 @@ func (b *backend) SubmitArray(members []*eval.Target, indices []int, deps, after
 		}
 		return nil, "", fmt.Errorf("runner %s: rendering array template (%s): %w", b.sch.Name, src, err)
 	}
-	baseID, err := b.submitScript(runner.Label(members[0])+"[]", script)
+	baseID, err := b.submitScript(plan.Label(members[0])+"[]", script)
 	if err != nil {
 		return nil, "", err
 	}

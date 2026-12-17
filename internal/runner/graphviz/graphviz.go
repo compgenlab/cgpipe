@@ -12,7 +12,7 @@ import (
 	"strings"
 
 	"github.com/compgenlab/cgpipe/internal/eval"
-	"github.com/compgenlab/cgpipe/internal/runner"
+	"github.com/compgenlab/cgpipe/internal/plan"
 )
 
 // Node is a file in the dependency graph.
@@ -59,8 +59,8 @@ func Build(p *eval.Program, goals []string) Graph {
 			return t
 		}
 		for _, rule := range wild {
-			if stem, ok := runner.MatchWildcard(rule, out); ok {
-				return runner.Instantiate(rule, stem)
+			if stem, ok := plan.MatchWildcard(rule, out); ok {
+				return plan.Instantiate(rule, stem)
 			}
 		}
 		return nil

@@ -11,7 +11,7 @@ import (
 
 	"github.com/compgenlab/cgpipe/internal/eval"
 	"github.com/compgenlab/cgpipe/internal/parser"
-	"github.com/compgenlab/cgpipe/internal/runner"
+	"github.com/compgenlab/cgpipe/internal/plan"
 	"github.com/compgenlab/cgpipe/internal/runner/shell"
 )
 
@@ -91,7 +91,7 @@ func dryRunShell(t *testing.T, src string, goals ...string) string {
 	t.Helper()
 	prog, _ := build(t, src, nil)
 	var buf bytes.Buffer
-	if err := shell.Run(prog, shell.Options{Goals: goals, DryRun: true, Out: &buf, Cache: runner.NewCache()}); err != nil {
+	if err := shell.Run(prog, shell.Options{Goals: goals, DryRun: true, Out: &buf, Cache: plan.NewCache()}); err != nil {
 		t.Fatalf("dry-run error: %v\n--- source ---\n%s", err, src)
 	}
 	return buf.String()
@@ -103,7 +103,7 @@ func runReal(t *testing.T, src string, goals ...string) {
 	t.Helper()
 	prog, _ := build(t, src, nil)
 	err := shell.Run(prog, shell.Options{
-		Goals: goals, AutoExec: true, Cache: runner.NewCache(),
+		Goals: goals, AutoExec: true, Cache: plan.NewCache(),
 		Out: io.Discard, Stdout: io.Discard, Stderr: io.Discard,
 	})
 	if err != nil {
@@ -116,7 +116,7 @@ func runReal(t *testing.T, src string, goals ...string) {
 func runForce(t *testing.T, prog *eval.Program, force bool) {
 	t.Helper()
 	err := shell.Run(prog, shell.Options{
-		AutoExec: true, Force: force, Cache: runner.NewCache(),
+		AutoExec: true, Force: force, Cache: plan.NewCache(),
 		Out: io.Discard, Stdout: io.Discard, Stderr: io.Discard,
 	})
 	if err != nil {
@@ -130,7 +130,7 @@ func runRealErr(t *testing.T, src string, goals ...string) error {
 	t.Helper()
 	prog, _ := build(t, src, nil)
 	return shell.Run(prog, shell.Options{
-		Goals: goals, AutoExec: true, Cache: runner.NewCache(),
+		Goals: goals, AutoExec: true, Cache: plan.NewCache(),
 		Out: io.Discard, Stdout: io.Discard, Stderr: io.Discard,
 	})
 }
