@@ -67,10 +67,6 @@ type backend struct {
 	emit bool // emit the script (default / dry-run) rather than execute
 }
 
-// ExternalDep: the shell runner is synchronous, so prerequisites already ran and
-// their files exist; there are no external (queued) jobs to depend on.
-func (b *backend) ExternalDep(string) (string, bool) { return "", false }
-
 // PostSubmit runs the @postsubmit body for the just-run job (locally, as the
 // shell runner already is on the submit host).
 func (b *backend) PostSubmit(job *eval.Target, jobID string) error {

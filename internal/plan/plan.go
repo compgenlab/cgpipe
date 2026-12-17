@@ -28,10 +28,22 @@ type Options struct {
 	// output-older-than-input check (missing outputs and rebuilt upstreams still
 	// trigger a run).
 	IgnoreMtime bool
-	// External reports a job outside this build (from a prior run / earlier
-	// stage, via the ledger) that will produce input — consulted when input has
-	// no in-build producer and isn't on disk. nil means there are none.
-	External func(input string) (jobID string, ok bool)
+	// Ledger, when set, is consulted for jobs outside this build (a prior run or
+	// an earlier workflow stage) that own outputs: a missing input owned by an
+	// active job becomes a dependency on that job, and a stale target whose
+	// output is owned by an active job reuses it instead of running again. nil
+	// means no ledger lookups (e.g. the shell runner).
+	Ledger Ledger
+	// IsActive reports whether a ledger job is still active in the scheduler
+	// (queued or running). Answers are memoized per plan. nil treats every owner
+	// as active.
+	IsActive func(jobID string) bool
+}
+
+// Ledger is the read side of the job ledger the plan needs: which job last
+// produced an output.
+type Ledger interface {
+	OwnerOf(output string) (jobID string, ok bool, err error)
 }
 
 // Kind is the kind of a plan step.
@@ -48,6 +60,9 @@ const (
 	Opportunistic
 	// Special runs @setup / @teardown, with no dependencies.
 	Special
+	// Reuse stands in for a stale Job whose output is already owned by an active
+	// ledger job (JobID): it is not run again, and downstream jobs depend on it.
+	Reuse
 )
 
 // Dep is one dependency of a step: an in-build producer (whose job id is known
@@ -61,13 +76,17 @@ type Dep struct {
 // step depends on appears in an earlier step (or, for an array, the same one).
 type Step struct {
 	Kind   Kind
-	Target *eval.Target // Job / Opportunistic / Special
+	Target *eval.Target // Job / Opportunistic / Special / Reuse
 	Deps   []Dep        // Job / Opportunistic
+	JobID  string       // Reuse: the active ledger job that owns Target's output
 
 	Group      *ArrayGroup            // Array
-	Members    []*eval.Target         // Array: the stale members to submit, in group order
+	Members    []*eval.Target         // Array: the stale members, in group order
 	Indices    []int                  // Array: Members' task indices
 	MemberDeps map[*eval.Target][]Dep // Array: each member's dependencies
+	// Reused holds the Members already owned by an active ledger job (member →
+	// job id); they are not submitted again.
+	Reused map[*eval.Target]string
 }
 
 // ArrayGroup is a set of targets from one declaration (same source position)
@@ -104,6 +123,7 @@ func Build(p *eval.Program, opts Options) (*Plan, error) {
 		resolving:     map[*eval.Target]bool{},
 		done:          map[*eval.Target]bool{},
 		arrayDone:     map[*ArrayGroup]bool{},
+		active:        map[string]bool{},
 		plan:          &Plan{ArrayOf: map[*eval.Target]*ArrayGroup{}},
 	}
 	for _, t := range p.Targets {
@@ -205,15 +225,60 @@ type walker struct {
 	done      map[*eval.Target]bool // pulled into the plan (planned, or considered as an array member)
 
 	arrayDone map[*ArrayGroup]bool // group already planned
+	active    map[string]bool      // memoized IsActive answers
 }
 
 func (w *walker) emit(s Step) { w.plan.Steps = append(w.plan.Steps, s) }
 
-func (w *walker) external(in string) (string, bool) {
-	if w.opts.External == nil {
+// isActive reports whether a ledger job is still active, probing the scheduler
+// at most once per job id (a job owning many outputs, or every task of a large
+// array, would otherwise flood the scheduler with status calls).
+func (w *walker) isActive(id string) bool {
+	if w.opts.IsActive == nil {
+		return true
+	}
+	if v, ok := w.active[id]; ok {
+		return v
+	}
+	v := w.opts.IsActive(id)
+	w.active[id] = v
+	debug.Logf(3, "active? %s = %v", id, v)
+	return v
+}
+
+// activeOwner reports the active ledger job that last produced output.
+func (w *walker) activeOwner(output string) (string, bool) {
+	if w.opts.Ledger == nil {
 		return "", false
 	}
-	return w.opts.External(in)
+	owner, ok, err := w.opts.Ledger.OwnerOf(output)
+	if err != nil || !ok || owner == "" || !w.isActive(owner) {
+		return "", false
+	}
+	return owner, true
+}
+
+// external reports an active ledger job (from a prior run or an earlier stage
+// whose jobs are still queued) that will produce input.
+func (w *walker) external(in string) (string, bool) {
+	owner, ok := w.activeOwner(in)
+	if ok {
+		debug.Logf(3, "external dep: %s owned by active job %s", in, owner)
+	}
+	return owner, ok
+}
+
+// reuseOwner reports an active ledger job that already owns one of t's outputs,
+// so a restart depends on it instead of running t again. Every output is
+// checked, not just the first: a target's outputs are produced by one job, but
+// the first may be unowned while a later one is owned.
+func (w *walker) reuseOwner(t *eval.Target) (string, bool) {
+	for _, o := range t.Outputs {
+		if owner, ok := w.activeOwner(o); ok {
+			return owner, true
+		}
+	}
+	return "", false
 }
 
 func (w *walker) buildGoal(goal string) error {
@@ -254,6 +319,11 @@ func (w *walker) pull(t *eval.Target) error {
 	}
 	if !t.HasBody {
 		return nil // bodyless aggregator
+	}
+	if owner, ok := w.reuseOwner(t); ok {
+		debug.Logf(2, "reuse %s: owned by active job %s", Label(t), owner)
+		w.emit(Step{Kind: Reuse, Target: t, JobID: owner})
+		return nil
 	}
 	debug.Logf(3, "plan %s", Label(t))
 	w.emit(Step{Kind: Job, Target: t, Deps: deps})
@@ -335,7 +405,7 @@ func (w *walker) pullArrayGroup(g *ArrayGroup) error {
 	}
 	w.arrayDone[g] = true
 
-	step := Step{Kind: Array, Group: g, MemberDeps: map[*eval.Target][]Dep{}}
+	step := Step{Kind: Array, Group: g, MemberDeps: map[*eval.Target][]Dep{}, Reused: map[*eval.Target]string{}}
 	for _, m := range g.Members {
 		if w.done[m] {
 			continue
@@ -356,6 +426,9 @@ func (w *walker) pullArrayGroup(g *ArrayGroup) error {
 			continue
 		}
 		step.MemberDeps[m] = deps
+		if owner, ok := w.reuseOwner(m); ok {
+			step.Reused[m] = owner
+		}
 		step.Members = append(step.Members, m)
 		step.Indices = append(step.Indices, g.Index[m])
 	}

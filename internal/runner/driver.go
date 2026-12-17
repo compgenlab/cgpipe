@@ -29,13 +29,16 @@ type arrayBackend interface {
 // local shell). Submit is only called for targets that must run and have a body.
 type Backend interface {
 	Submit(t *eval.Target, deps []string) (jobID string, err error)
-	// ExternalDep reports a job (from a prior run / earlier stage, via the ledger)
-	// that will produce input — used when input has no in-run producer and isn't on
-	// disk yet. Returns ("", false) when there is none (e.g. the shell backend).
-	ExternalDep(input string) (jobID string, ok bool)
 	// PostSubmit runs the @postsubmit hook (if any) on the submit host, once for
 	// the job just submitted, with its id available as ${jobid}.
 	PostSubmit(job *eval.Target, jobID string) error
+}
+
+// reuseReporter is an optional Backend capability: be told that the plan reused
+// an active ledger job for t instead of running it (e.g. to print a note). The
+// decision is the plan's; the backend only reports it.
+type reuseReporter interface {
+	Reused(t *eval.Target, jobID string)
 }
 
 // Options configure a build.
@@ -48,6 +51,10 @@ type Options struct {
 	// output-older-than-input check (missing outputs and rebuilt upstreams still
 	// trigger a run).
 	IgnoreMtime bool
+	// Ledger and IsActive let the plan depend on, or reuse, still-active jobs
+	// from a prior run / earlier stage (see plan.Options).
+	Ledger   plan.Ledger
+	IsActive func(jobID string) bool
 }
 
 // Build plans the program's goals and executes the plan on the backend.
@@ -55,7 +62,7 @@ func Build(p *eval.Program, b Backend, opts Options) error {
 	pl, err := plan.Build(p, plan.Options{
 		Goals: opts.Goals, Dir: opts.Dir, Cache: opts.Cache,
 		Force: opts.Force, IgnoreMtime: opts.IgnoreMtime,
-		External: b.ExternalDep,
+		Ledger: opts.Ledger, IsActive: opts.IsActive,
 	})
 	if err != nil {
 		return err
@@ -83,6 +90,8 @@ func Execute(p *eval.Program, pl *plan.Plan, b Backend) error {
 			_, err = x.doSubmit(s.Target, x.ids(s.Deps))
 		case plan.Special:
 			_, err = x.doSubmit(s.Target, nil)
+		case plan.Reuse:
+			err = x.runReuse(s)
 		}
 		if err != nil {
 			return err
@@ -146,6 +155,20 @@ func (x *executor) runJob(s plan.Step) error {
 	return nil
 }
 
+// runReuse records a reused ledger job as s.Target's job id (so downstream jobs
+// depend on it) and runs @postsubmit for it, as for a submitted job.
+func (x *executor) runReuse(s plan.Step) error {
+	x.reused(s.Target, s.JobID)
+	x.jobID[s.Target] = s.JobID
+	return x.postSubmit(s.Target, s.JobID)
+}
+
+func (x *executor) reused(t *eval.Target, id string) {
+	if rr, ok := x.backend.(reuseReporter); ok {
+		rr.Reused(t, id)
+	}
+}
+
 // collapseFullArrayDeps turns dependency edges into the job-id list to wire. When
 // a consumer depends on a per-task id of *every* member of one array group (and
 // that group was submitted as a real scheduler array, so its base id is known),
@@ -190,7 +213,8 @@ func (x *executor) collapseFullArrayDeps(edges []depEdge) []string {
 
 // runArray submits an array step: it derives the shared afterok deps and any
 // element-wise aftercorr directive (arrayDepDirectives), then hands the members
-// to the backend as one array.
+// to the backend as one array. Members the plan reused from the ledger keep
+// their existing job id and are not submitted.
 func (x *executor) runArray(s plan.Step) error {
 	g := s.Group
 	edges := map[*eval.Target][]depEdge{}
@@ -203,34 +227,47 @@ func (x *executor) runArray(s plan.Step) error {
 	}
 
 	ids := map[*eval.Target]string{}
-	if ab, ok := x.backend.(arrayBackend); ok {
-		got, base, err := ab.SubmitArray(s.Members, s.Indices, deps, aftercorr)
-		if err != nil {
-			return err
+	var submit []*eval.Target
+	var indices []int
+	for i, m := range s.Members {
+		if owner, ok := s.Reused[m]; ok {
+			x.reused(m, owner)
+			ids[m] = owner
+			continue
 		}
-		ids = got
-		if base != "" {
-			x.arrayBase[g] = base
-		}
-	} else {
-		// Backend without array support (shell, …): one submit per member.
-		if len(aftercorr) > 0 {
-			return fmt.Errorf("array %q: element-wise (aftercorr) dependencies need an array-capable scheduler", g.Name)
-		}
-		for _, m := range s.Members {
-			id, err := x.backend.Submit(m, deps)
+		submit = append(submit, m)
+		indices = append(indices, s.Indices[i])
+	}
+	if len(submit) > 0 {
+		if ab, ok := x.backend.(arrayBackend); ok {
+			got, base, err := ab.SubmitArray(submit, indices, deps, aftercorr)
 			if err != nil {
 				return err
 			}
-			ids[m] = id
+			for m, id := range got {
+				ids[m] = id
+			}
+			if base != "" {
+				x.arrayBase[g] = base
+			}
+		} else {
+			// Backend without array support (shell, …): one submit per member.
+			if len(aftercorr) > 0 {
+				return fmt.Errorf("array %q: element-wise (aftercorr) dependencies need an array-capable scheduler", g.Name)
+			}
+			for _, m := range submit {
+				id, err := x.backend.Submit(m, deps)
+				if err != nil {
+					return err
+				}
+				ids[m] = id
+			}
 		}
 	}
 	for _, m := range s.Members {
 		x.jobID[m] = ids[m]
-		if x.prog.Postsubmit != nil && x.prog.Postsubmit.HasBody {
-			if err := x.backend.PostSubmit(m, ids[m]); err != nil {
-				return err
-			}
+		if err := x.postSubmit(m, ids[m]); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -359,10 +396,13 @@ func (x *executor) doSubmit(t *eval.Target, deps []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return id, x.postSubmit(t, id)
+}
+
+// postSubmit runs the @postsubmit hook (if the program has one) for job id.
+func (x *executor) postSubmit(t *eval.Target, id string) error {
 	if x.prog.Postsubmit != nil && x.prog.Postsubmit.HasBody {
-		if err := x.backend.PostSubmit(t, id); err != nil {
-			return "", err
-		}
+		return x.backend.PostSubmit(t, id)
 	}
-	return id, nil
+	return nil
 }
