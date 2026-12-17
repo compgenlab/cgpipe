@@ -15,9 +15,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # native runners (macOS arm64 covers Apple Silicon; the darwin/amd64
-        # release binary is cross-compiled in release.yml)
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-15]
+        # native runners (the darwin/amd64 and darwin/arm64 release binaries are
+        # cross-compiled in release.yml). macOS is disabled for now: its jobs sit
+        # queued without a runner. Test on a Mac locally until it is re-enabled;
+        # to restore, add macos-15 back to this list.
+        os: [ubuntu-latest, ubuntu-24.04-arm]
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-go@v6
