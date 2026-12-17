@@ -1,0 +1,5 @@
+# §13.3 Same as workflow-stages, under -dr: dry-run ids are numbered across the
+# stages, so the post stage depends on a unique id (afterok:dryrun.1) rather
+# than a second dryrun.1. Nothing is submitted.
+stage align wf-align.cgp --sample s1
+stage post  wf-post.cgp  --bam ${align.bam}

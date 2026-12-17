@@ -10,28 +10,27 @@ import (
 	"github.com/compgenlab/cgpipe/internal/runner/sched"
 )
 
-// explainer runs -explain: it plans a pipeline exactly as a real run would and
+// stageLink carries what one workflow stage hands the stages after it. Each
+// stage is planned on its own, so a later stage only knows an earlier stage's
+// outputs are coming through pending: under -dr, -explain, the shell runner
+// (which emits a script rather than running it) or a scheduler run without a
+// ledger, those outputs don't exist yet when the later stage is planned.
+type stageLink struct {
+	pending  map[string]plan.Pending // outputs of earlier stages → stage and job id
+	produced map[string]string       // filled by the current stage: output → job id
+	drySeq   int                     // dry-run job id counter shared by the stages
+}
+
+// runExplain runs -explain: it plans a pipeline exactly as a real run would and
 // prints the plan, without running or submitting anything.
 //
 // With a scheduler runner and cgp.ledger, the plan consults the ledger
 // (read-only) and the scheduler's liveness check, as a real run does, so the
 // explanation shows inputs owned by still-active jobs and jobs that would be
 // reused. The shell runner makes no ledger lookups, so neither does its
-// explanation.
-//
-// A workflow explains each stage in turn. Nothing actually runs, so a later
-// stage would find an earlier stage's outputs missing; the outputs earlier
-// stages would produce are therefore passed on (pending) and treated like
-// outputs of an active job, just as a real scheduler run finds them owned by
-// the earlier stage's queued jobs.
-type explainer struct {
-	stage   string            // current stage name ("" outside a workflow)
-	pending map[string]string // output → "stage:<name>" of an earlier stage that would produce it
-}
-
-func (x *explainer) run(prog *eval.Program, runnerName string, opts plan.Options) int {
-	var lg plan.Ledger
-	var isActive func(string) bool
+// explanation. In a workflow, produced (non-nil) is filled with the outputs the
+// stage would produce, so later stages see them as coming.
+func runExplain(prog *eval.Program, runnerName string, opts plan.Options, produced map[string]string) int {
 	if sch, ok := sched.For(runnerName); ok {
 		if v, ok := prog.Get("cgp.ledger"); ok && eval.Stringify(v) != "" {
 			l, err := ledger.OpenRead(eval.Stringify(v))
@@ -40,16 +39,12 @@ func (x *explainer) run(prog *eval.Program, runnerName string, opts plan.Options
 				return 1
 			}
 			defer l.Close()
-			lg, isActive = l, sch.IsActive
+			opts.Ledger, opts.IsActive = l, sch.IsActive
 		}
 	} else if runnerName != "shell" && runnerName != "graphviz" && runnerName != "html" {
 		fmt.Fprintf(os.Stderr, "cgp: unknown runner %q\n", runnerName)
 		return 2
 	}
-	if len(x.pending) > 0 {
-		lg, isActive = pendingLedger{x.pending, lg}, pendingActive(x.pending, isActive)
-	}
-	opts.Ledger, opts.IsActive = lg, isActive
 
 	pl, err := plan.Build(prog, opts)
 	if err != nil {
@@ -60,44 +55,12 @@ func (x *explainer) run(prog *eval.Program, runnerName string, opts plan.Options
 		fmt.Fprintf(os.Stderr, "cgp: %v\n", err)
 		return 1
 	}
-	if x.stage != "" {
+	if produced != nil {
 		for t := range pl.Why {
 			for _, o := range t.Outputs {
-				x.pending[o] = "stage:" + x.stage
+				produced[o] = ""
 			}
 		}
 	}
 	return 0
-}
-
-// pendingLedger answers OwnerOf for the outputs earlier stages would produce,
-// and defers to the real ledger (if any) for everything else.
-type pendingLedger struct {
-	pending map[string]string
-	next    plan.Ledger
-}
-
-func (l pendingLedger) OwnerOf(out string) (string, bool, error) {
-	if id, ok := l.pending[out]; ok {
-		return id, true, nil
-	}
-	if l.next == nil {
-		return "", false, nil
-	}
-	return l.next.OwnerOf(out)
-}
-
-// pendingActive reports the earlier stages' pseudo-jobs as active, and asks the
-// scheduler (nil: every owner is active) about real job ids.
-func pendingActive(pending map[string]string, next func(string) bool) func(string) bool {
-	stages := map[string]bool{}
-	for _, id := range pending {
-		stages[id] = true
-	}
-	return func(id string) bool {
-		if stages[id] {
-			return true
-		}
-		return next == nil || next(id)
-	}
 }

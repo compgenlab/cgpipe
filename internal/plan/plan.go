@@ -38,6 +38,20 @@ type Options struct {
 	// (queued or running). Answers are memoized per plan. nil treats every owner
 	// as active.
 	IsActive func(jobID string) bool
+	// Pending lists outputs that an earlier stage of the same workflow will
+	// produce (output → its producer). Such an input is treated as coming,
+	// like one owned by an active ledger job: a dependency on the producing job
+	// when it has an id, and never a "no rule to make" error. It is checked
+	// before the ledger, and works without one (under -dr, the shell runner, or
+	// a scheduler run with no ledger, where an earlier stage's outputs exist
+	// only once its jobs run).
+	Pending map[string]Pending
+}
+
+// Pending is an output an earlier workflow stage will produce.
+type Pending struct {
+	Stage string // the stage's name
+	JobID string // the job that produces it ("" when there is none, e.g. the shell runner)
 }
 
 // Ledger is the read side of the job ledger the plan needs: which job last
@@ -313,6 +327,10 @@ func (w *walker) activeOwner(output string) (string, bool) {
 // external reports an active ledger job (from a prior run or an earlier stage
 // whose jobs are still queued) that will produce input.
 func (w *walker) external(in string) (string, bool) {
+	if p, ok := w.opts.Pending[in]; ok {
+		debug.Logf(3, "external dep: %s pending from stage %s (job %q)", in, p.Stage, p.JobID)
+		return p.JobID, true
+	}
 	owner, ok := w.activeOwner(in)
 	if ok {
 		debug.Logf(3, "external dep: %s owned by active job %s", in, owner)
@@ -572,7 +590,14 @@ func (w *walker) resolve(t *eval.Target) (resolved, error) {
 			// will produce it (tracked in the ledger). Treat it as a rebuilt input.
 			if owner, ext := w.external(in); ext {
 				if !anyInputRebuilt {
-					why = fmt.Sprintf("input %s is not built yet (owned by active job %s)", in, owner)
+					if p, ok := w.opts.Pending[in]; ok {
+						why = fmt.Sprintf("input %s will be produced by stage %s", in, p.Stage)
+						if p.JobID != "" {
+							why += " (job " + p.JobID + ")"
+						}
+					} else {
+						why = fmt.Sprintf("input %s is not built yet (owned by active job %s)", in, owner)
+					}
 				}
 				anyInputRebuilt = true
 				continue

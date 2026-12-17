@@ -238,3 +238,35 @@ merged.vcf: @{outs} {{
 		"array filt[3] aftercorr=A1 = A3",
 		"job merged afterok=A2,A3 = J4")
 }
+
+// Produced reports every output of a job that ran or was reused, with its job
+// id, so a workflow can hand it to later stages.
+func TestProducedOutputs(t *testing.T) {
+	f, err := parser.Parse(fanIn, "t.cgp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := eval.Run(f, eval.Options{Out: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "aligned.bam"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	produced := map[string]string{}
+	err = Build(p, &fakeArrayBackend{}, Options{Dir: dir, Cache: plan.NewCache(),
+		Ledger: callOwners, IsActive: activeSet("O_1"), Produced: produced})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"calls.chr1.vcf": "O_1", // reused
+		"calls.chr2.vcf": "A1_2",
+		"calls.chr3.vcf": "A1_3",
+		"merged.vcf":     "J2",
+	}
+	if !reflect.DeepEqual(produced, want) {
+		t.Errorf("produced = %v, want %v", produced, want)
+	}
+}

@@ -4,6 +4,5 @@ run s1.bam
 1 job to run
 == stage post (explain-stages-post.cgp)
 run s1.bam.bai
-    why: input s1.bam is not built yet (owned by active job stage:align)
-    after: job stage:align
+    why: input s1.bam will be produced by stage align
 1 job to run

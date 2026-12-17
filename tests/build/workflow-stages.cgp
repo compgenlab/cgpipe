@@ -1,0 +1,6 @@
+# §13 A workflow's later stage depends on an earlier stage's output. Nothing
+# has run yet (-dr), so s1.bam doesn't exist when the post stage is planned;
+# the align stage hands its outputs on, so post knows s1.bam is coming and
+# renders its job instead of failing with "no rule to make".
+stage align wf-align.cgp --sample s1
+stage post  wf-post.cgp  --bam ${align.bam}

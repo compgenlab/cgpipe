@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ---- s1.bam ----
+
+align s1.fq > s1.bam
+
+
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ---- s1.bam.bai ----
+
+index s1.bam
+
+

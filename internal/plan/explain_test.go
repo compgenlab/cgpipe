@@ -119,3 +119,22 @@ run b.txt
 		t.Errorf("explain up to date: %q", got)
 	}
 }
+
+// An input an earlier workflow stage will produce is coming: no "no rule to
+// make" error, a dependency on its job when it has one, and the reason names
+// the stage.
+func TestPendingFromEarlierStage(t *testing.T) {
+	dir := t.TempDir() // raw.txt doesn't exist: the earlier stage will produce it
+	pl := mustPlan(t, prog(t, chain), Options{Dir: dir, Pending: map[string]Pending{"raw.txt": {Stage: "prep", JobID: "J7"}}})
+	want(t, pl, "job a.txt <- ext:J7", "job b.txt <- a.txt")
+	wantWhys(t, pl,
+		"a.txt: input raw.txt will be produced by stage prep (job J7)",
+		"b.txt: input a.txt will be rebuilt")
+
+	// No job id (shell runner, -explain): still coming, but nothing to depend on.
+	pl = mustPlan(t, prog(t, chain), Options{Dir: dir, Pending: map[string]Pending{"raw.txt": {Stage: "prep"}}})
+	want(t, pl, "job a.txt", "job b.txt <- a.txt")
+	wantWhys(t, pl,
+		"a.txt: input raw.txt will be produced by stage prep",
+		"b.txt: input a.txt will be rebuilt")
+}
