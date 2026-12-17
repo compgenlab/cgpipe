@@ -155,12 +155,12 @@ func (x *executor) runJob(s plan.Step) error {
 	return nil
 }
 
-// runReuse records a reused ledger job as s.Target's job id (so downstream jobs
-// depend on it) and runs @postsubmit for it, as for a submitted job.
+// runReuse records a reused ledger job as s.Target's job id, so downstream jobs
+// depend on it. Nothing is submitted, so @postsubmit does not run.
 func (x *executor) runReuse(s plan.Step) error {
 	x.reused(s.Target, s.JobID)
 	x.jobID[s.Target] = s.JobID
-	return x.postSubmit(s.Target, s.JobID)
+	return nil
 }
 
 func (x *executor) reused(t *eval.Target, id string) {
@@ -266,6 +266,9 @@ func (x *executor) runArray(s plan.Step) error {
 	}
 	for _, m := range s.Members {
 		x.jobID[m] = ids[m]
+	}
+	// @postsubmit runs only for the members actually submitted, not reused ones.
+	for _, m := range submit {
 		if err := x.postSubmit(m, ids[m]); err != nil {
 			return err
 		}

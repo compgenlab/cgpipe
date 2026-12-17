@@ -1,0 +1,19 @@
+# §8 @postsubmit runs once per *submitted* job. On a restart, a.bam is still
+# owned by an active job from the seeding run (setup.sh), so it is reused, not
+# submitted again — no @postsubmit for it. b.bam is submitted (depending on the
+# reused job) and gets its @postsubmit as usual.
+cgp.ledger = "led.db"
+a.bam: {{
+    job.name = "a"
+    --
+    echo a > ${output}
+}}
+b.bam: a.bam {{
+    job.name = "b"
+    --
+    cp ${input} ${output}
+}}
+@postsubmit {{
+    echo "submitted ${output} as ${jobid}"
+}}
+@default: b.bam

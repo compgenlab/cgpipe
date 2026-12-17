@@ -399,7 +399,7 @@ The reserved targets:
 
 `job.shexec = true` runs the body directly on the submission host instead of submitting it (the usual choice for `mkdir`-style setup); only `@setup`/`@teardown` may be shexec, and `@postsubmit` always is. Per-target opt-out of `@pre`/`@post` via `job.nopre = true` / `job.nopost = true` directives.
 
-`@postsubmit` runs once for **each** submitted job, on the submit host, immediately after that job is submitted. Its body sees the just-submitted job's `${input}` / `${output}` / `${stem}`, plus **`${jobid}`** — the scheduler-assigned job id (empty under the shell runner, which has no ids). A typical use is recording submissions:
+`@postsubmit` runs once for **each** submitted job, on the submit host, immediately after that job is submitted. Its body sees the just-submitted job's `${input}` / `${output}` / `${stem}`, plus **`${jobid}`** — the scheduler-assigned job id (empty under the shell runner, which has no ids). A job reused from the ledger on a restart (still active, so not submitted again) does not trigger `@postsubmit`. A typical use is recording submissions:
 
     @postsubmit {{
         echo "${output}	${jobid}" >> submissions.tsv
