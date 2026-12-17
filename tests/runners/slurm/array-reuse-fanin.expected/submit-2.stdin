@@ -1,0 +1,11 @@
+#!/bin/bash
+#SBATCH -Q
+#SBATCH -J merge
+#SBATCH -d afterok:501_1:501_2:1001
+
+set -eo pipefail
+JOB_ID=$SLURM_JOB_ID
+
+
+bcftools concat calls.chr1.vcf calls.chr2.vcf calls.chr3.vcf > merged.vcf
+

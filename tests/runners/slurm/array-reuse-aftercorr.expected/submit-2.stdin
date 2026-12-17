@@ -1,0 +1,22 @@
+#!/bin/bash
+#SBATCH -Q
+#SBATCH -J filt
+#SBATCH -d afterok:501_1:501_2
+#SBATCH --array=1,2
+
+set -eo pipefail
+JOB_ID=$SLURM_JOB_ID
+
+
+case "$SLURM_ARRAY_TASK_ID" in
+1)
+filter calls.chr1.vcf > filt.chr1.vcf
+
+;;
+2)
+filter calls.chr2.vcf > filt.chr2.vcf
+
+;;
+*) echo "cgpipe: no array task $SLURM_ARRAY_TASK_ID" >&2; exit 1 ;;
+esac
+
