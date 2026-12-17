@@ -106,6 +106,81 @@ type Plan struct {
 // Build resolves the program's goals and plans the stale targets in dependency
 // order.
 func Build(p *eval.Program, opts Options) (*Plan, error) {
+	w := newWalker(p, opts)
+	if err := w.detectArrays(); err != nil {
+		return nil, err
+	}
+
+	goals := Goals(p, opts.Goals)
+	if len(goals) == 0 {
+		return nil, fmt.Errorf("no goal to build (no target requested and no @default or first target)")
+	}
+	debug.Logf(1, "build: %d goal(s): %s", len(goals), strings.Join(goals, " "))
+
+	if p.Setup != nil && p.Setup.HasBody {
+		w.emit(Step{Kind: Special, Target: p.Setup})
+	}
+	for _, g := range goals {
+		if err := w.buildGoal(g); err != nil {
+			return nil, err
+		}
+	}
+	// Opportunistic jobs run after the goals (but before teardown): each runs only
+	// when every input is already available — on disk, produced by a job planned
+	// this build, or owned by an external (ledger) job — and is silently skipped
+	// otherwise. They never force an input to build.
+	for _, opp := range w.opportunistic {
+		if w.opportunisticReady(opp) {
+			w.emit(Step{Kind: Opportunistic, Target: opp, Deps: w.opportunisticDeps(opp)})
+		}
+	}
+	if p.Teardown != nil && p.Teardown.HasBody {
+		w.emit(Step{Kind: Special, Target: p.Teardown})
+	}
+	return w.plan, nil
+}
+
+// Graph returns the jobs reachable from the goals, depth-first (a job before the
+// producers of its inputs), with each output's producer chosen exactly as Build
+// chooses it — including wildcard instantiation and picking the first rule whose
+// inputs can be satisfied. Unlike Build it decides no staleness, so it never
+// fails: an input with no producer is simply a source, whether or not it exists
+// yet. Used to draw the graph (graphviz, the html report).
+func Graph(p *eval.Program, opts Options) []*eval.Target {
+	w := newWalker(p, opts)
+	var jobs []*eval.Target
+	seen := map[string]bool{}
+	listed := map[*eval.Target]bool{}
+	var visit func(out string)
+	visit = func(out string) {
+		if seen[out] {
+			return
+		}
+		seen[out] = true
+		t := w.producerFor(out)
+		if t == nil {
+			return // a source
+		}
+		for _, o := range t.Outputs {
+			seen[o] = true
+		}
+		if !listed[t] {
+			listed[t] = true
+			jobs = append(jobs, t)
+		}
+		for _, in := range t.Inputs {
+			visit(in)
+		}
+	}
+	for _, g := range Goals(p, opts.Goals) {
+		visit(g)
+	}
+	return jobs
+}
+
+// newWalker indexes the program's targets: explicit rules per output (source
+// order), wildcard rules, and opportunistic (no-output) targets.
+func newWalker(p *eval.Program, opts Options) *walker {
 	if opts.Cache == nil {
 		opts.Cache = NewCache()
 	}
@@ -151,38 +226,7 @@ func Build(p *eval.Program, opts Options) (*Plan, error) {
 			w.candidates[o] = append(w.candidates[o], t)
 		}
 	}
-
-	if err := w.detectArrays(); err != nil {
-		return nil, err
-	}
-
-	goals := Goals(p, opts.Goals)
-	if len(goals) == 0 {
-		return nil, fmt.Errorf("no goal to build (no target requested and no @default or first target)")
-	}
-	debug.Logf(1, "build: %d goal(s): %s", len(goals), strings.Join(goals, " "))
-
-	if p.Setup != nil && p.Setup.HasBody {
-		w.emit(Step{Kind: Special, Target: p.Setup})
-	}
-	for _, g := range goals {
-		if err := w.buildGoal(g); err != nil {
-			return nil, err
-		}
-	}
-	// Opportunistic jobs run after the goals (but before teardown): each runs only
-	// when every input is already available — on disk, produced by a job planned
-	// this build, or owned by an external (ledger) job — and is silently skipped
-	// otherwise. They never force an input to build.
-	for _, opp := range w.opportunistic {
-		if w.opportunisticReady(opp) {
-			w.emit(Step{Kind: Opportunistic, Target: opp, Deps: w.opportunisticDeps(opp)})
-		}
-	}
-	if p.Teardown != nil && p.Teardown.HasBody {
-		w.emit(Step{Kind: Special, Target: p.Teardown})
-	}
-	return w.plan, nil
+	return w
 }
 
 // Goals returns the goals a build starts from: the explicit goals, else the
@@ -572,11 +616,11 @@ func (w *walker) candidatesFor(path string) []*eval.Target {
 	}
 	c := append([]*eval.Target{}, w.candidates[path]...)
 	for _, rule := range w.wildcards {
-		if stem, ok := MatchWildcard(rule, path); ok {
+		if stem, ok := matchWildcard(rule, path); ok {
 			key := fmt.Sprintf("%p\x00%s", rule, stem)
 			inst, ok := w.wildInstances[key]
 			if !ok {
-				inst = Instantiate(rule, stem)
+				inst = instantiate(rule, stem)
 				w.wildInstances[key] = inst
 			}
 			c = append(c, inst)
@@ -667,9 +711,9 @@ func (w *walker) opportunisticDeps(t *eval.Target) []Dep {
 	return deps
 }
 
-// MatchWildcard reports whether rule's `%` pattern matches goal, returning the
+// matchWildcard reports whether rule's `%` pattern matches goal, returning the
 // stem.
-func MatchWildcard(rule *eval.Target, goal string) (string, bool) {
+func matchWildcard(rule *eval.Target, goal string) (string, bool) {
 	for _, p := range rule.Outputs {
 		i := strings.IndexByte(p, '%')
 		if i < 0 {
@@ -684,9 +728,9 @@ func MatchWildcard(rule *eval.Target, goal string) (string, bool) {
 	return "", false
 }
 
-// Instantiate concretizes a wildcard rule for the given stem (substituting `%`
+// instantiate concretizes a wildcard rule for the given stem (substituting `%`
 // in its outputs and inputs).
-func Instantiate(rule *eval.Target, stem string) *eval.Target {
+func instantiate(rule *eval.Target, stem string) *eval.Target {
 	inst := &eval.Target{
 		Special: rule.Special,
 		Body:    rule.Body,
