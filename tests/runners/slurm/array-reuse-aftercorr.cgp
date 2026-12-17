@@ -1,0 +1,25 @@
+# §11 job.array + §10.5 reuse (#14). filt task i depends element-wise on call
+# task i (aftercorr). On a restart, call tasks 1 and 2 are still running from
+# the seeding run (setup.sh: array 501, .responses/ reports 501_1 and 501_2
+# active); task 3 is resubmitted as a new array (1001). aftercorr:1001 only
+# pairs filt task 3 correctly, so filt is split: tasks 1,2 wait on the reused
+# tasks (afterok:501_1:501_2), task 3 uses aftercorr:1001.
+cgp.ledger = "led"
+chroms = ["chr1", "chr2", "chr3"]
+outs   = []
+for c in chroms with i {
+    outs += "filt.${c}.vcf"
+    calls.${c}.vcf: aligned.bam {{
+        job.array = i
+        job.name  = "call"
+        --
+        call_variants --region ${c} ${input} > ${output}
+    }}
+    filt.${c}.vcf: calls.${c}.vcf {{
+        job.array = i
+        job.name  = "filt"
+        --
+        filter ${input} > ${output}
+    }}
+}
+@default: @{outs}

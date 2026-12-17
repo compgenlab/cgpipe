@@ -1,0 +1,17 @@
+#!/bin/bash
+#SBATCH -Q
+#SBATCH -J call
+#SBATCH --array=3
+
+set -eo pipefail
+JOB_ID=$SLURM_JOB_ID
+
+
+case "$SLURM_ARRAY_TASK_ID" in
+3)
+call_variants --region chr3 aligned.bam > calls.chr3.vcf
+
+;;
+*) echo "cgpipe: no array task $SLURM_ARRAY_TASK_ID" >&2; exit 1 ;;
+esac
+

@@ -1,0 +1,23 @@
+# §11 job.array + §10.5 reuse (#14). On a restart, call tasks 1 and 2 are still
+# running from the seeding run (setup.sh: array 501, .responses/ reports 501_1
+# and 501_2 active) and task 3 is gone, so only task 3 is resubmitted, as a new
+# array. The gather must wait on the new array *and* the two reused tasks:
+# afterok:1001:501_1:501_2.
+cgp.ledger = "led"
+chroms = ["chr1", "chr2", "chr3"]
+calls  = []
+for c in chroms with i {
+    calls += "calls.${c}.vcf"
+    calls.${c}.vcf: aligned.bam {{
+        job.array = i
+        job.name  = "call"
+        --
+        call_variants --region ${c} ${input} > ${output}
+    }}
+}
+merged.vcf: @{calls} {{
+    job.name = "merge"
+    --
+    bcftools concat ${input} > ${output}
+}}
+@default: merged.vcf
