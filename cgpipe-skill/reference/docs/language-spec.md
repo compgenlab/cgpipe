@@ -782,10 +782,21 @@ The default runner is `shell`, which **assembles the stale targets into one runn
 |--------|---------|
 | `-h`, `--help` | Help. With a pipeline file (in any position), prints that script's help text ([§1.3](#13-comments-and-help-text)); with no file, prints cgpipe's own help. (`--help=value` is still an ordinary script variable.) |
 | `-dr` | Dry run — render the scripts instead of executing/submitting. |
+| `-explain` | List the jobs that would run, in order, and why — then stop, without rendering, running or submitting anything. See below. |
 | `-force` | Rebuild every target in the goal graph, ignoring staleness ([§10.4](#104-restart)). |
 | `-ignore-mtime` | Existence-only staleness: rerun a job only if an output is missing or an upstream job runs; timestamps aren't compared ([§10.4](#104-restart)). Also `cgp.ignore_mtime`. |
 | `-r NAME` | Runner: `shell` (default), `slurm`, `sge`, `pbs`, `batchq`, `graphviz`, `html` (also `cgp.runner`). |
 | `-debug N` | Trace what the interpreter and runner are doing, to stderr (off by default). `N` is 1–5 — higher prints more (phases → DAG resolution → submits and scheduler probes → interpreter detail). Also via `CGP_DEBUG=N`. |
+
+`-explain` plans the build exactly as a real run would and prints the plan. Each job that would run gets a `why:` line, with the first reason found: an output is missing, an input is newer than an output (through a missing temp output, it names the real newer file), an input will be rebuilt or is still being built by an active ledger job, `-force`, or a missing temp output that a later job needs ([§7.5](#75-temporary-outputs-)). An `after:` line lists what the job waits on. A job whose output is owned by an active ledger job is listed as `reuse`. Up-to-date targets are not listed. With a scheduler runner and `cgp.ledger`, the ledger is read (read-only) and the scheduler asked which owners are still active, as a real run does; with the shell runner there are no ledger lookups. On a workflow, each stage is explained in turn, and the outputs earlier stages would produce count as owned by an active job (`stage:<name>`) in later stages.
+
+    $ cgp -explain pipeline.cgp
+    run a.txt
+        why: output a.txt is missing
+    run b.txt
+        why: input a.txt will be rebuilt
+        after: a.txt
+    2 jobs to run
 
 `-r graphviz` writes the dependency graph as Graphviz DOT to stdout (pipe to `dot -Tsvg`). `-r html` writes a **self-contained HTML status report** of the DAG to stdout: each output is colored by status — *done* (on disk), *running*/*queued* (its owning job is active in the scheduler, per the ledger), *failed* (owning job ended without producing it), or *pending* (not built). The report reads the ledger read-only, so it is safe to run while the pipeline is in flight.
 

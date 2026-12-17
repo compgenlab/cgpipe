@@ -1,0 +1,9 @@
+== stage align (explain-stages-align.cgp)
+run s1.bam
+    why: output s1.bam is missing
+1 job to run
+== stage post (explain-stages-post.cgp)
+run s1.bam.bai
+    why: input s1.bam is not built yet (owned by active job stage:align)
+    after: job stage:align
+1 job to run

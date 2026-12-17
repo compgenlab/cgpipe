@@ -17,6 +17,20 @@ cgp -dr -r slurm pipeline.cgp
 If a variable resolved wrong, a path came out malformed, or a directive didn't take
 effect, you'll see it in the rendered output. Reach for `-dr` before guessing.
 
+## Why is this job running? `-explain`
+
+When the question is *which* jobs run rather than what they contain — a job you
+expected to be skipped is rerunning, or nothing runs at all — use `-explain`. It
+lists each job that would run with the reason (missing output, newer input, rebuilt
+upstream, active ledger job, …) and runs nothing:
+
+```sh
+cgp -explain pipeline.cgp
+cgp -explain -r slurm pipeline.cgp   # also checks active ledger jobs
+```
+
+If it prints `nothing to do: everything is up to date`, every goal is current.
+
 ## `$(cmd)` runs at render time — even under `-dr`
 
 The single most surprising behavior. cgpipe's own `$(cmd)` command substitution is

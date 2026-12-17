@@ -1,0 +1,5 @@
+# -explain on a workflow explains each stage in turn. Nothing runs, so the post
+# stage would find s1.bam missing; the outputs the align stage would produce are
+# passed on, as a real scheduler run finds them owned by align's queued jobs.
+stage align explain-stages-align.cgp --sample s1
+stage post  explain-stages-post.cgp  --bam ${align.bam}

@@ -1,0 +1,10 @@
+run @setup
+run tmp.sam
+    why: temp output tmp.sam is missing and out.bam needs it
+run out.bam
+    why: output out.bam is missing
+    after: tmp.sam
+run (opportunistic): tmp.sam out.bam
+    why: every input is available
+    after: tmp.sam, out.bam
+3 jobs to run

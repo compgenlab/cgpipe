@@ -1,0 +1,9 @@
+run a.txt
+    why: output a.txt is missing
+run b.txt
+    why: input a.txt will be rebuilt
+    after: a.txt
+run c.txt
+    why: input b.txt will be rebuilt
+    after: b.txt
+3 jobs to run

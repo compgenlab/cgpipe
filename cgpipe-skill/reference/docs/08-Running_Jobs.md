@@ -184,6 +184,34 @@ cgp -dr -r slurm pipeline.cgp
 > under `-dr` too. Use `\$(cmd)` to defer to the job's shell. See
 > [Troubleshooting](17-Troubleshooting.md).
 
+## What would run, and why: `-explain`
+
+`-explain` answers "why is this job running?" before anything runs. It lists each
+job a real run would run or submit, in order, with the reason and what it waits
+on, and stops:
+
+```sh
+cgp -explain -r slurm pipeline.cgp
+```
+
+```
+reuse calls.chr1.vcf [array task 1] (active job 501_1)
+    why: output calls.chr1.vcf is missing
+run calls.chr3.vcf [array task 3]
+    why: output calls.chr3.vcf is missing
+run merged.vcf
+    why: input calls.chr1.vcf is still being built by active job 501_1
+    after: calls.chr1.vcf (active job 501_1), calls.chr3.vcf
+2 jobs to run, 1 job reused
+```
+
+Reasons are: an output is missing, an input is newer than an output, an input will
+be rebuilt (or is still being built by an active job), `-force`, or a missing temp
+output a later job needs. Jobs that are up to date aren't listed. With a scheduler
+runner and a [ledger](11-The_Ledger.md), `-explain` checks which ledger jobs are
+still active, just as a real run would, so it also shows what would be reused. It
+renders and submits nothing; use `-dr` to see the scripts themselves.
+
 ## One-off jobs: `cgp sub`
 
 Sometimes you just want to submit a single command with resources and
