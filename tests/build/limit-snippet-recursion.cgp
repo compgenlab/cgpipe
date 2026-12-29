@@ -1,0 +1,11 @@
+# A snippet that invokes itself stops at the nesting limit with an error naming
+# the snippet, instead of recursing until memory runs out.
+# See limit-snippet-recursion.cgp.rc (1) and .cgp.err.
+snippet loop {{
+    echo again
+    @loop
+}}
+
+out.txt: {{
+    @loop
+}}

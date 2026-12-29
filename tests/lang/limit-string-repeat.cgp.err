@@ -1,0 +1,1 @@
+cgp: limit-string-repeat.cgp:3:11: string repeat would be 100000000000 bytes long (limit 268435456)

@@ -59,6 +59,11 @@ Eight types: `bool`, `int`, `float`, `string`, `list`, `range`, `map`, `file`.
     row     = {"a": 1, "b": 2} # map: ordered, string-keyed
     f       = open("s.tsv")   # file: a handle (read; open(p,"w"|"a") to write) — see §14
 
+**Size and nesting limits.** So that a typo can't exhaust memory on a shared login node, these are errors rather than crashes:
+- a range, list repeat or `@{…}` expansion with more than 10,000,000 items;
+- a string repeat longer than 256 MiB;
+- snippets, `eval` or `${{…}}` nested more than 64 levels deep (typically something that expands to itself).
+
 Typing is dynamic; a value's type is mostly invisible. `.type()` returns the type name as a string. CLI argument values arrive as strings and are parsed to `int`/`float`/`bool` when they look like one.
 
 A **map** is an ordered, string-keyed collection — the literal `{}` / `{"k": v, …}`, and the value `read_tsv()`/`read_json()` produce per row (§14). Read a value by key with `m["k"]` (a missing key is unset, i.e. empty), or by position with `m[0]` (an `int` index selects the i-th key in insertion order). Keys are always strings; a string index is a key lookup, an int index is positional. Assign with `m["k"] = v`; `m["k"] += v` accumulates a list (and auto-creates the map if it is unset). Iterating a map (`for k in m`) yields its keys in order. Map methods are in §9.
@@ -104,7 +109,7 @@ Because CLI values are applied first, `?=` defaults do not override them.
 
 ### 4.1 Operators
 - **Arithmetic:** `+ - * / % **` (power). Standard precedence (highest to lowest: `**`, then `* / %`, then `+ -`); `**` is right-associative. Unary minus binds looser than `**`, so `-2**2` is `-(2**2)` = `-4` (as in Python/Ruby); parenthesize for clarity.
-- `+` also concatenates strings; `*` repeats strings and lists (`"x" * 3` → `xxx`).
+- `+` also concatenates strings; `*` repeats strings and lists (`"x" * 3` → `xxx`). A zero or negative count gives an empty string or list.
 - **Comparison:** `== != < <= > >=`
 - **Logic:** `&& || !`
 - `!foo` doubles as "unset or false" — the idiom for argument guards.
