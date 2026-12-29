@@ -1,0 +1,10 @@
+# §5.2 `print` on a `%` line inside a body appends to the rendered script.
+samples = ["s1", "s2"]
+
+out.txt: {{
+    echo start
+% for s in samples {
+%   print "echo sample " + s
+% }
+    echo end
+}}
