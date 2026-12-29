@@ -4,6 +4,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/compgenlab/cgpipe/internal/shellquote"
 )
 
 // substInput expands `{}` placeholders in s against a single fan-out input file
@@ -19,6 +21,29 @@ import (
 // Any other `{…}` is left verbatim, so braces that aren't placeholders pass
 // through untouched.
 func substInput(s, file string, idx int) string {
+	return substWith(s, file, idx, func(v string) string { return v })
+}
+
+// substCommand is substInput for a word of the job's command. The command
+// becomes the job body, which is rendered as a cgpipe template and then run by
+// the shell, so a file name must reach the shell as one literal word: it is
+// shell-quoted when it holds anything special (a plain name is left as is), and
+// its $ and @ are escaped so render time can't treat a name like `x$(cmd).fq`
+// as a $(…) command or a ${…} substitution.
+func substCommand(s, file string, idx int) string {
+	return substWith(s, file, idx, commandWord)
+}
+
+// commandWord quotes one substituted value for a job body (see substCommand).
+func commandWord(v string) string {
+	q := shellquote.Word(v)
+	q = strings.ReplaceAll(q, "$", `\$`)
+	return strings.ReplaceAll(q, "@", `\@`)
+}
+
+// substWith expands placeholders as substInput does, passing each expanded value
+// through quote.
+func substWith(s, file string, idx int, quote func(string) string) string {
 	base := filepath.Base(file)
 	var b strings.Builder
 	for i := 0; i < len(s); {
@@ -39,7 +64,7 @@ func substInput(s, file string, idx int) string {
 		}
 		inner := s[i+1 : i+end] // the text between { and }
 		if repl, ok := expandPlaceholder(inner, file, base, idx); ok {
-			b.WriteString(repl)
+			b.WriteString(quote(repl))
 		} else {
 			b.WriteString(s[i : i+end+1]) // unrecognized: keep `{…}` verbatim
 		}
@@ -75,4 +100,14 @@ func substAll(ss []string, file string, idx int) []string {
 		out[i] = substInput(s, file, idx)
 	}
 	return out
+}
+
+// commandLine expands the command's words against one fan-out file (with
+// substCommand) and joins them into the job's command line.
+func commandLine(cmdParts []string, file string, idx int) string {
+	out := make([]string, len(cmdParts))
+	for i, s := range cmdParts {
+		out[i] = substCommand(s, file, idx)
+	}
+	return strings.Join(out, " ")
 }

@@ -403,7 +403,7 @@ flags:
 					fmt.Fprintf(os.Stderr, "# skip: array task %d (%s) — output up to date\n", n, f)
 					continue
 				}
-				fmt.Fprintf(&body, "  %d) %s ;;\n", n, strings.Join(substAll(cmdParts, f, n), " "))
+				fmt.Fprintf(&body, "  %d) %s ;;\n", n, commandLine(cmdParts, f, n))
 				jobIns = append(jobIns, f)
 				jobIns = append(jobIns, substAll(ins, f, n)...)
 				jobOuts = append(jobOuts, taskOuts...)
@@ -441,7 +441,7 @@ flags:
 			jobName = substInput(jobName, f, n)
 		}
 		code := submitOne(
-			strings.Join(substAll(cmdParts, f, n), " "),
+			commandLine(cmdParts, f, n),
 			jobName,
 			substAll(outs, f, n),
 			jobIns,

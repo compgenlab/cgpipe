@@ -348,6 +348,25 @@ func TestSgeNameSanitized(t *testing.T) {
 	mustContainAll(t, renderDry(t, "sge", src), "#$ -N align_chr1")
 }
 
+// A job.* value lands in a directive line, so a newline in it (from sample-sheet
+// data, say) must not start a new directive. Control characters become "_" in
+// every scheduler's script.
+func TestDirectiveValuesStayOnOneLine(t *testing.T) {
+	src := "out.bam: {{\n    job.name = \"s1\\n#SBATCH --wrap=evil\"\n    job.queue = \"q\\r\\nx\"\n    --\n    echo hi\n}}\n@default: out.bam"
+	for _, name := range []string{"slurm", "sge", "pbs", "batchq"} {
+		got := renderDry(t, name, src)
+		if strings.Contains(got, "\n#SBATCH --wrap") {
+			t.Errorf("%s: a newline in job.name started a new directive:\n%s", name, got)
+		}
+		if !strings.Contains(got, "s1_#SBATCH --wrap=evil") {
+			t.Errorf("%s: want the name kept on one line as s1_#SBATCH --wrap=evil:\n%s", name, got)
+		}
+		if strings.Contains(got, "q\r") || strings.Contains(got, "q\n") {
+			t.Errorf("%s: a control character in job.queue reached the script:\n%s", name, got)
+		}
+	}
+}
+
 func TestDependencyThreadingDryRun(t *testing.T) {
 	src := `a.bam: {{
     job.name = "a"
