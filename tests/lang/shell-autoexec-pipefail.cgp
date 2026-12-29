@@ -1,0 +1,10 @@
+# With autoexec on, a step runs under `pipefail`: a failure early in a pipeline
+# fails the step even when the last command succeeds. See .cgp.rc (1) and .cgp.err.
+cgp.runner.shell.autoexec = true
+
+out.txt: {{
+    false | cat
+    echo "after the pipe (must not print)"
+}}
+
+@default: out.txt

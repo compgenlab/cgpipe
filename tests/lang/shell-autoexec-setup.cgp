@@ -1,0 +1,12 @@
+# With autoexec on, `job.setup` lines run before the body, as they do in a
+# scheduler's submission script.
+cgp.runner.shell.autoexec = true
+
+out.txt: {{
+    job.setup = ["echo setup: first", "GREETING=hello"]
+    --
+    echo "body: $GREETING"
+    touch ${output}
+}}
+
+@default: out.txt
