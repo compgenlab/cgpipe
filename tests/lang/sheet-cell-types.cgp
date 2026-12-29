@@ -1,0 +1,10 @@
+# §14 Sample-sheet cells are typed like command-line values: a number only when
+# the cell reads as one exactly. Ids and barcodes with leading zeros stay strings.
+for row in open("samples.tsv").read_tsv() {
+    id = row["sample"]
+    bc = row["barcode"]
+    n = row["reads"]
+    f = row["frac"]
+    print "${id}:${id.type()} ${bc}:${bc.type()} ${n}:${n.type()} ${f}:${f.type()}"
+}
+exit

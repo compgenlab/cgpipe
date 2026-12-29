@@ -156,8 +156,10 @@ func truthy(v Value) bool {
 }
 
 // ParseScalar parses an external scalar string (a command-line value or a
-// sample-sheet cell) into a typed value: true/false become bools, integer and
-// float literals become numbers, and anything else stays a string.
+// sample-sheet cell) into a typed value: true/false become bools, and a plain
+// decimal number becomes an int or float. Anything else stays the string as
+// written — including text Go would also read as a number, such as 007 (a
+// sample id), +5, inf, NaN or 0x10 — so ids and barcodes are never altered.
 func ParseScalar(s string) Value {
 	switch s {
 	case "true":
@@ -165,14 +167,22 @@ func ParseScalar(s string) Value {
 	case "false":
 		return BoolVal(false)
 	}
+	if !numberRe.MatchString(s) {
+		return StrVal(s)
+	}
 	if i, err := strconv.ParseInt(s, 10, 64); err == nil {
 		return IntVal(i)
 	}
 	if f, err := strconv.ParseFloat(s, 64); err == nil {
 		return FloatVal(f)
 	}
-	return StrVal(s)
+	return StrVal(s) // e.g. an integer too large for int64
 }
+
+// numberRe is a plain decimal number: an optional minus sign, an integer part
+// with no leading zeros, then an optional fraction and exponent (42, -3, 0.5,
+// 1e3, 2.5E-4).
+var numberRe = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?$`)
 
 // StrList converts a slice of strings into a ListVal of StrVals.
 func StrList(ss []string) ListVal {

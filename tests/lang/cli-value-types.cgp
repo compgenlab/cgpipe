@@ -1,0 +1,14 @@
+# §3.1 A command-line value becomes an int, float or bool only when it reads as
+# one exactly. Anything else, including a number with leading zeros (a sample id
+# like 007), stays the string you typed. See cli-value-types.cgp.args.
+print "${id} ${id.type()}"
+print "${n} ${n.type()}"
+print "${rate} ${rate.type()}"
+print "${sci} ${sci.type()}"
+print "${small} ${small.type()}"
+print "${word} ${word.type()}"
+print "${nan} ${nan.type()}"
+print "${plus} ${plus.type()}"
+print "${hex} ${hex.type()}"
+print "${flag} ${flag.type()}"
+exit

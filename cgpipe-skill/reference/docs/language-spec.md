@@ -59,7 +59,7 @@ Eight types: `bool`, `int`, `float`, `string`, `list`, `range`, `map`, `file`.
     row     = {"a": 1, "b": 2} # map: ordered, string-keyed
     f       = open("s.tsv")   # file: a handle (read; open(p,"w"|"a") to write) — see §14
 
-Typing is dynamic; a value's type is mostly invisible. `.type()` returns the type name as a string. CLI argument values arrive as strings and are parsed to `int`/`float`/`bool` when they look like one.
+Typing is dynamic; a value's type is mostly invisible. `.type()` returns the type name as a string. CLI argument values (and sample-sheet cells, §14) arrive as strings and are parsed to `bool` when they are exactly `true`/`false`, and to `int`/`float` only when they are a plain decimal number: an optional `-`, no leading zeros, an optional fraction and exponent (`42`, `-3`, `0.5`, `1e3`). Anything else keeps the text as written, so ids and barcodes such as `007`, `0042`, `+5`, `inf` or `0x10` stay strings.
 
 A **map** is an ordered, string-keyed collection — the literal `{}` / `{"k": v, …}`, and the value `read_tsv()`/`read_json()` produce per row (§14). Read a value by key with `m["k"]` (a missing key is unset, i.e. empty), or by position with `m[0]` (an `int` index selects the i-th key in insertion order). Keys are always strings; a string index is a key lookup, an int index is positional. Assign with `m["k"] = v`; `m["k"] += v` accumulates a list (and auto-creates the map if it is unset). Iterating a map (`for k in m`) yields its keys in order. Map methods are in §9.
 
@@ -74,7 +74,7 @@ Set with `=`. A `{ }` block (an `if`/`for` body, a per-target body) is a lexical
 | `foo = expr`  | Assign `foo` — the existing binding if one is in scope, else a new one in the current block ([§6.5](#65-scoping)) |
 | `var foo`     | Declare `foo` in the current scope (unset); a slot a deeper block can assign through |
 | `var foo = expr` | Declare and initialize `foo` in the current scope (shadows any outer `foo`) |
-| `foo ?= expr` | Set `foo` only if not already set (defaults) |
+| `foo ?= expr` | Set `foo` only if not already set (defaults). `expr` is evaluated only then, so a default that runs `$(…)` is skipped when a value was given. A bare `var foo` counts as not set. |
 | `foo += expr` | Append to `foo` (promotes a scalar to a list) |
 | `unset foo`   | Remove `foo` from scope |
 
@@ -490,7 +490,7 @@ called; writes happen at evaluation time (§14).
 | `close()` | — | — | Flush and close (idempotent) |
 | `exists()` / `path()` | — | bool / string | Handle introspection |
 
-With `header=false`, delimited columns are keyed positionally as `c0`, `c1`, …. Cells are auto-typed (`"3"`→int) unless `raw=true`. See §14. (`writeln` appends a newline; `"\n"` in a string is also a real newline — see the escape rules in §4.3.)
+With `header=false`, delimited columns are keyed positionally as `c0`, `c1`, …. Cells are auto-typed like CLI values (`"3"`→int, but `"007"` stays a string; §2) unless `raw=true`. See §14. (`writeln` appends a newline; `"\n"` in a string is also a real newline — see the escape rules in §4.3.)
 
 ### 9.8 Keyword arguments
 

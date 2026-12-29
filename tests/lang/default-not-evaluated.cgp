@@ -1,0 +1,9 @@
+# §3 `x ?= expr` evaluates expr only when x isn't already set. So a default that
+# runs a command, or would fail, is skipped when a value is given (here, on the
+# command line: see default-not-evaluated.cgp.args).
+ref ?= "$(exit 3)"
+print "ref = ${ref}"
+y = 1
+y ?= 1 / 0
+print "y = ${y}"
+exit

@@ -27,7 +27,9 @@ type, so it chains: `row["fastq"].basename()`, `row["n"] + 1`.
 
 Reader options are keyword arguments: `read_tsv(header=false, sep="|", comment="#",
 skip=0, raw=false)`. With `header=false` columns are keyed `c0`, `c1`, …; with
-`raw=true` cells stay strings instead of being auto-typed (`"3"` → int).
+`raw=true` cells stay strings instead of being auto-typed (`"3"` → int). Auto-typing
+only converts a plain decimal number, so an id or barcode with leading zeros
+(`007`, `0042`) keeps its text either way.
 
 The default `comment="#"` drops any line beginning with `#` — including a header that
 starts with `#` (e.g. a VCF-style `#CHROM` row). Pass `comment=""` to keep such lines.
