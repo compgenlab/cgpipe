@@ -513,7 +513,13 @@ func (ip *interp) renderNodes(nodes []bodyNode, out *[]string) error {
 				if err != nil {
 					return err
 				}
-				if err := ip.renderNodes(sub, out); err != nil {
+				leave, err := ip.nest("snippet @" + m[1])
+				if err != nil {
+					return err
+				}
+				err = ip.renderNodes(sub, out)
+				leave()
+				if err != nil {
 					return err
 				}
 				continue

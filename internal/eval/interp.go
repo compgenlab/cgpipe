@@ -104,7 +104,12 @@ func (ip *interp) expandTemplate(raw string, mode tmplMode) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
+			leave, err := ip.nest("${{…}}")
+			if err != nil {
+				return nil, err
+			}
 			s, err := ip.interpolate(stringify(v), modeString)
+			leave()
 			if err != nil {
 				return nil, err
 			}
@@ -153,6 +158,9 @@ func (ip *interp) expandTemplate(raw string, mode tmplMode) ([]string, error) {
 
 	result := []string{""}
 	for _, piece := range pieces {
+		if err := checkItems("@{…} expansion", mulSaturating(int64(len(result)), int64(len(piece)))); err != nil {
+			return nil, err
+		}
 		var next []string
 		for _, pre := range result {
 			for _, e := range piece {

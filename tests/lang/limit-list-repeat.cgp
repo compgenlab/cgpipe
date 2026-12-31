@@ -1,0 +1,3 @@
+# A list repeat whose result would be too large is an error, not an
+# out-of-memory crash. See limit-list-repeat.cgp.rc (1) and .cgp.err.
+x = [1] * 1000000000
