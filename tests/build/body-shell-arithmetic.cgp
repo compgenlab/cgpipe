@@ -1,0 +1,9 @@
+# §6.1 `$((…))` in a body is shell arithmetic: it's passed through to the job's
+# shell (with any ${…} inside resolved), not run as a render-time $(…) command.
+n = 3
+
+out.txt: {{
+    echo $(( 1 + 2 ))
+    echo $(( ${n} * 2 ))
+    echo "$(($n + 1))"
+}}

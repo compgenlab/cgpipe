@@ -1,0 +1,16 @@
+reuse calls.chr1.vcf [array task 1] (active job 501_1)
+    why: output calls.chr1.vcf is missing
+reuse calls.chr2.vcf [array task 2] (active job 501_2)
+    why: output calls.chr2.vcf is missing
+run calls.chr3.vcf [array task 3]
+    why: output calls.chr3.vcf is missing
+run filt.chr1.vcf [array task 1]
+    why: input calls.chr1.vcf is still being built by active job 501_1
+    after: calls.chr1.vcf (active job 501_1)
+run filt.chr2.vcf [array task 2]
+    why: input calls.chr2.vcf is still being built by active job 501_2
+    after: calls.chr2.vcf (active job 501_2)
+run filt.chr3.vcf [array task 3]
+    why: input calls.chr3.vcf will be rebuilt
+    after: calls.chr3.vcf
+4 jobs to run, 2 jobs reused

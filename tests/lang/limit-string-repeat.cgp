@@ -1,0 +1,3 @@
+# A string repeat whose result would be too large is an error, not an
+# out-of-memory crash. See limit-string-repeat.cgp.rc (1) and .cgp.err.
+print "x" * 100000000000

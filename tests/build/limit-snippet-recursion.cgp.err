@@ -1,0 +1,1 @@
+cgp: snippet @loop nested more than 64 levels deep (does it expand to itself?)

@@ -141,7 +141,13 @@ print 2 ** 10          # 1024     power (right-associative)
 print "ab" + "cd"      # abcd     + concatenates strings
 print "ab" * 3         # ababab   * repeats strings…
 print [1, 2] * 2       # 1 2 1 2  …and lists
+print "ab" * 0         #          a zero or negative count gives "" (or [])
 ```
+
+A range, list or `@{…}` expansion is limited to 10,000,000 items, and a
+repeated string to 256 MiB. Snippets, `eval` and `${{…}}` can nest at most 64
+levels deep. Going past a limit is an error that names it, not an
+out-of-memory crash.
 
 Comparison: `== != < <= > >=`. Logic: `&& || !`. The `!` operator doubles as an
 "unset or empty/false" test — `!foo` is the idiom for argument guards

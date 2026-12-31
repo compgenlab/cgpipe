@@ -1,0 +1,8 @@
+# §5.1 / §6.4 `% for x in xs with i {` binds a 1-based counter inside a body too.
+samples = ["s1", "s2", "s3"]
+
+out.txt: {{
+% for s in samples with i {
+    echo "${i}: ${s}"
+% }
+}}

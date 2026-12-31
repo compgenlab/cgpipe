@@ -59,6 +59,11 @@ Eight types: `bool`, `int`, `float`, `string`, `list`, `range`, `map`, `file`.
     row     = {"a": 1, "b": 2} # map: ordered, string-keyed
     f       = open("s.tsv")   # file: a handle (read; open(p,"w"|"a") to write) — see §14
 
+**Size and nesting limits.** So that a typo can't exhaust memory on a shared login node, these are errors rather than crashes:
+- a range, list repeat or `@{…}` expansion with more than 10,000,000 items;
+- a string repeat longer than 256 MiB;
+- snippets, `eval` or `${{…}}` nested more than 64 levels deep (typically something that expands to itself).
+
 Typing is dynamic; a value's type is mostly invisible. `.type()` returns the type name as a string. CLI argument values (and sample-sheet cells, §14) arrive as strings and are parsed to `bool` when they are exactly `true`/`false`, and to `int`/`float` only when they are a plain decimal number: an optional `-`, no leading zeros, an optional fraction and exponent (`42`, `-3`, `0.5`, `1e3`). Anything else keeps the text as written, so ids and barcodes such as `007`, `0042`, `+5`, `inf` or `0x10` stay strings.
 
 A **map** is an ordered, string-keyed collection — the literal `{}` / `{"k": v, …}`, and the value `read_tsv()`/`read_json()` produce per row (§14). Read a value by key with `m["k"]` (a missing key is unset, i.e. empty), or by position with `m[0]` (an `int` index selects the i-th key in insertion order). Keys are always strings; a string index is a key lookup, an int index is positional. Assign with `m["k"] = v`; `m["k"] += v` accumulates a list (and auto-creates the map if it is unset). Iterating a map (`for k in m`) yields its keys in order. Map methods are in §9.
@@ -104,7 +109,7 @@ Because CLI values are applied first, `?=` defaults do not override them.
 
 ### 4.1 Operators
 - **Arithmetic:** `+ - * / % **` (power). Standard precedence (highest to lowest: `**`, then `* / %`, then `+ -`); `**` is right-associative. Unary minus binds looser than `**`, so `-2**2` is `-(2**2)` = `-4` (as in Python/Ruby); parenthesize for clarity.
-- `+` also concatenates strings; `*` repeats strings and lists (`"x" * 3` → `xxx`).
+- `+` also concatenates strings; `*` repeats strings and lists (`"x" * 3` → `xxx`). A zero or negative count gives an empty string or list.
 - **Comparison:** `== != < <= > >=`
 - **Logic:** `&& || !`
 - `!foo` doubles as "unset or false" — the idiom for argument guards.
@@ -217,6 +222,8 @@ Everything else is shell, passed through after leading-whitespace stripping. The
 
 A body is **raw shell, not a cgpipe string literal**, so its escape rule differs from [§4.3](#43-string-substitution): only `\$` and `\@` are special — they suppress the cgpipe sigils, so `\${HOME}` and `\$HOME` keep their `$` for the shell, and `\$(cmd)` defers command substitution to job runtime instead of running at render time. Every other backslash is shell text and passes through verbatim (`echo "x\"y"` stays `echo "x\"y"`).
 
+Shell arithmetic `$((…))` is not a render-time `$(…)` command: it passes through to the job's shell, with any `${…}` inside it resolved first (`echo $(( ${n} * 2 ))` renders as `echo $(( 3 * 2 ))`).
+
 ### 6.2 Directives and the `--` separator
 A target body may begin with a **directive block** that sets per-job settings, separated from the shell by a line containing only `--`:
 
@@ -243,7 +250,7 @@ A target body may begin with a **directive block** that sets per-job settings, s
     bwa mem -t ${job.procs} ${if rg; "-R " + rg} ${ref} ${reads} > ${output}
 
 ### 6.4 In-body control flow (`%` lines)
-For control flow that must wrap *shell* lines (loops/conditionals that emit shell), a line whose first non-whitespace character is `%` is a **cgpipe code line**. The rule is simply: **`%` at line start ⇒ cgpipe; otherwise ⇒ shell.** `%`-lines use the same brace syntax as anywhere else — there is no `done`/`endif`:
+For control flow that must wrap *shell* lines (loops/conditionals that emit shell), a line whose first non-whitespace character is `%` is a **cgpipe code line**. The rule is simply: **`%` at line start ⇒ cgpipe; otherwise ⇒ shell.** `%`-lines use the same brace syntax as anywhere else — `% } elif cond {`, `% } else {`, `% for x in xs with i {` — and there is no `done`/`endif`:
 
     : ${out} @{tmpfiles} {{
         if [ -e ${out} ]; then
@@ -257,7 +264,7 @@ For control flow that must wrap *shell* lines (loops/conditionals that emit shel
         fi
     }}
 
-The non-`%` lines between `% for … {` and `% }` are shell, emitted once per loop iteration with `${…}` resolved each time. (`%` as a control-line marker is distinct from `%` wildcards, which appear only in target declaration lines — see [§7.3](#73-wildcards).)
+The non-`%` lines between `% for … {` and `% }` are shell, emitted once per loop iteration with `${…}` resolved each time. As in cgpipe code, `} else if` is an error (write `} elif`). A `print` on a `%` line appends its output to the rendered script. (`%` as a control-line marker is distinct from `%` wildcards, which appear only in target declaration lines — see [§7.3](#73-wildcards).)
 
 A `%` statement whose expression has an open `(` or `[` continues onto the following `%` lines until the brackets balance (per [§1.1](#11-source-and-encoding)), so a list or call on `%` lines may span lines; consecutive `% for`/`% if` headers each open their own block.
 
@@ -543,7 +550,7 @@ When timestamps can't be trusted (data restored from an archive, files copied wi
 Because staleness is mtime-based and cgpipe tracks ownership, **not** job success (only the scheduler knows that), a job killed mid-write can leave a half-written output that looks current and is skipped on restart. The recommended user-level guard is to write atomically — emit to a temp path and `mv` into place only on success (`cmd > ${output}.tmp && mv ${output}.tmp ${output}`) — so the final filename never exists in a partial state. This is an idiom, not a built-in: correctness depends on the temp and final paths sharing a filesystem and on a partial write being meaningful for the format, neither of which cgpipe can assume generically.
 
 ### 10.5 Cross-run and cross-stage reuse
-When a ledger is configured and a scheduler runner is in use, an input that has **no in-run producer** and **isn't on disk yet** is looked up in the ledger: if its owning job is still active (per `squeue`/`qstat`), the new work is wired as a scheduler dependency (`afterok:<id>`) of that in-flight job instead of being treated as a "no rule to make" error or duplicated. This is what makes re-running a pipeline before it has finished safe, and it is also how a later workflow [stage](#13-workflows-stage-and-export) waits on a file an earlier stage's jobs are still queued to produce. With the shell runner each job has already completed (the file exists), so the lookup is unnecessary.
+When a ledger is configured and a scheduler runner is in use, an input that has **no in-run producer** and **isn't on disk yet** is looked up in the ledger: if its owning job is still active (per `squeue`/`qstat`), the new work is wired as a scheduler dependency (`afterok:<id>`) of that in-flight job instead of being treated as a "no rule to make" error or duplicated. This is what makes re-running a pipeline (or a [workflow](#13-workflows-stage-and-export)) before it has finished safe. (Within one workflow invocation, a later stage learns of an earlier stage's jobs directly — [§13.3](#133-cross-stage-dependencies).) With the shell runner each job has already completed (the file exists), so the lookup is unnecessary.
 
 Each "is this owning job still active?" probe shells out to the scheduler and is **memoized per run** (a job owning many outputs, or every task of an array, is probed once) and **time-bounded** so a slow or hung scheduler cannot stall the run — a probe that exceeds the bound is treated as "not active" (the job is resubmitted). The bound defaults to 30s, overridable with `CGP_PROBE_TIMEOUT` (whole seconds; `0` disables it). `-debug 3` traces each probe and its result.
 
@@ -673,7 +680,7 @@ A stage pipeline exposes values to the workflow with a top-level `export name = 
 When `align.cgp` runs standalone, `export` does nothing. When it runs as the `align` stage, its exported `bam` becomes `${align.bam}` in the workflow, available to later stages. `export` is therefore non-invasive: adding the lines does not change standalone behavior.
 
 ### 13.3 Cross-stage dependencies
-With the shell runner each stage completes before the next begins, so a later stage simply reads the earlier stage's files. With a scheduler runner an earlier stage's jobs may still be queued when a later stage submits; the cross-stage `afterok` wiring is resolved through the ledger ([§10.5](#105-cross-run-and-cross-stage-reuse)), so a scheduler workflow wants `cgp.ledger` configured.
+Each stage is planned on its own, after the stages before it have run or submitted. Its inputs may not exist yet: an earlier stage's jobs may still be queued (scheduler runners), or nothing has run at all (`-dr`, `-explain`, or the shell runner, which emits a script rather than running it — unless `cgp.runner.shell.autoexec` is set). So each stage hands the next the outputs it ran, submitted or reused, with their job ids. A later stage treats such an input as coming — never a "no rule to make" error — and depends on the job that produces it (`afterok:<id>`; under `-dr`, the dry-run id, numbered uniquely across the stages). This needs no ledger. The ledger ([§10.5](#105-cross-run-and-cross-stage-reuse)) is still what links *separate* invocations, e.g. re-running a workflow while its earlier stages' jobs are still queued.
 
 ### 13.4 Export validation
 References to stage exports are checked two ways:
@@ -776,16 +783,27 @@ is stale-checked, scheduled, and present under `-dr`. Reserve `open(…,"w")` fo
 
 A bare argument is a **goal** (a target to build); with none, cgpipe builds `@default` (or the first target). `--name value` sets a script variable; single-hyphen flags are cgpipe's own options.
 
-The default runner is `shell`, which **assembles the stale targets into one runnable bash script (dependency order) and writes it to stdout — it does not execute.** Pipe it to `bash`, redirect it to a file, or set `cgp.runner.shell.autoexec = true` (e.g. in `~/.cgp/config`) to have cgp run it directly. The scheduler runners (`slurm`/`sge`/`pbs`/`batchq`) submit; `-dr` makes any runner render without executing/submitting.
+The default runner is `shell`, which **assembles the stale targets into one runnable bash script (dependency order) and writes it to stdout — it does not execute.** Pipe it to `bash`, redirect it to a file, or set `cgp.runner.shell.autoexec = true` (e.g. in `~/.cgp/config`) to have cgp run it directly. With autoexec, each step runs separately under `cgp.shell` (default `bash`) with the same `set -euo pipefail` as the emitted script, after its `job.setup` lines; a failing step stops the build, and the steps that depend on it don't run. The scheduler runners (`slurm`/`sge`/`pbs`/`batchq`) submit; `-dr` makes any runner render without executing/submitting.
 
 | Option | Meaning |
 |--------|---------|
 | `-h`, `--help` | Help. With a pipeline file (in any position), prints that script's help text ([§1.3](#13-comments-and-help-text)); with no file, prints cgpipe's own help. (`--help=value` is still an ordinary script variable.) |
 | `-dr` | Dry run — render the scripts instead of executing/submitting. |
+| `-explain` | List the jobs that would run, in order, and why — then stop, without rendering, running or submitting anything. See below. |
 | `-force` | Rebuild every target in the goal graph, ignoring staleness ([§10.4](#104-restart)). |
 | `-ignore-mtime` | Existence-only staleness: rerun a job only if an output is missing or an upstream job runs; timestamps aren't compared ([§10.4](#104-restart)). Also `cgp.ignore_mtime`. |
 | `-r NAME` | Runner: `shell` (default), `slurm`, `sge`, `pbs`, `batchq`, `graphviz`, `html` (also `cgp.runner`). |
 | `-debug N` | Trace what the interpreter and runner are doing, to stderr (off by default). `N` is 1–5 — higher prints more (phases → DAG resolution → submits and scheduler probes → interpreter detail). Also via `CGP_DEBUG=N`. |
+
+`-explain` plans the build exactly as a real run would and prints the plan. Each job that would run gets a `why:` line, with the first reason found: an output is missing, an input is newer than an output (through a missing temp output, it names the real newer file), an input will be rebuilt or is still being built by an active ledger job, `-force`, or a missing temp output that a later job needs ([§7.5](#75-temporary-outputs-)). An `after:` line lists what the job waits on. A job whose output is owned by an active ledger job is listed as `reuse`. Up-to-date targets are not listed. With a scheduler runner and `cgp.ledger`, the ledger is read (read-only) and the scheduler asked which owners are still active, as a real run does; with the shell runner there are no ledger lookups. On a workflow, each stage is explained in turn, and a later stage's input that an earlier stage would produce is shown as coming from that stage ([§13.3](#133-cross-stage-dependencies)).
+
+    $ cgp -explain pipeline.cgp
+    run a.txt
+        why: output a.txt is missing
+    run b.txt
+        why: input a.txt will be rebuilt
+        after: a.txt
+    2 jobs to run
 
 `-r graphviz` writes the dependency graph as Graphviz DOT to stdout (pipe to `dot -Tsvg`). `-r html` writes a **self-contained HTML status report** of the DAG to stdout: each output is colored by status — *done* (on disk), *running*/*queued* (its owning job is active in the scheduler, per the ledger), *failed* (owning job ended without producing it), or *pending* (not built). The report reads the ledger read-only, so it is safe to run while the pipeline is in flight.
 

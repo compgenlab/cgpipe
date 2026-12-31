@@ -1,0 +1,4 @@
+# An `eval` that evaluates itself stops at the nesting limit with an error,
+# instead of recursing until memory runs out. See .cgp.rc (1) and .cgp.err.
+x = "eval x"
+eval x

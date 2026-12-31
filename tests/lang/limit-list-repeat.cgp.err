@@ -1,0 +1,1 @@
+cgp: limit-list-repeat.cgp:3:9: list repeat would have 1000000000 items (limit 10000000)

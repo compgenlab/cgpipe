@@ -1,0 +1,17 @@
+# -explain and temp outputs. tmp.sam (^, temp) was cleaned up and out.bam is
+# missing: out.bam must be rebuilt, so tmp.sam is rebuilt too, because out.bam
+# needs it (temp look-through). @setup always runs; the opportunistic cleanup
+# runs once every input is available.
+@setup {{
+    echo start
+}}
+^tmp.sam: raw.fq {{
+    align ${input} > ${output}
+}}
+out.bam: tmp.sam {{
+    sort ${input} > ${output}
+}}
+: tmp.sam out.bam {{
+    rm -f tmp.sam
+}}
+@default: out.bam

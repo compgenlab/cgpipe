@@ -141,6 +141,7 @@ type interp struct {
 	dryRun       bool            // open-for-write/write/close are no-ops when true
 	openWrites   []*writeHandle  // write handles to flush/close at end of eval
 	warnedWrites map[string]bool // dry-run write warnings already emitted (per path)
+	nesting      int             // depth of nested snippet / eval / ${{…}} expansion (see nest)
 }
 
 // seedJobDefaults pre-populates the global scope with the language-level job
@@ -296,6 +297,11 @@ func (ip *interp) execStmt(s ast.Stmt) error {
 		if err != nil {
 			return err
 		}
+		leave, err := ip.nest("eval")
+		if err != nil {
+			return fmt.Errorf("%s: %w", n.Pos(), err)
+		}
+		defer leave()
 		return ip.execStmts(f.Stmts)
 	case *ast.Dumpvars:
 		keys := make([]string, 0, len(ip.sc.vars))
@@ -683,7 +689,11 @@ func (ip *interp) eval(e ast.Expr) (Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		return RangeVal{Lo: toInt(lo), Hi: toInt(hi)}, nil
+		rv := RangeVal{Lo: toInt(lo), Hi: toInt(hi)}
+		if err := checkItems(fmt.Sprintf("range %d..%d", rv.Lo, rv.Hi), rv.count()); err != nil {
+			return nil, fmt.Errorf("%s: %w", n.Pos(), err)
+		}
+		return rv, nil
 	case *ast.Unary:
 		return ip.evalUnary(n)
 	case *ast.Binary:
@@ -1033,7 +1043,7 @@ func applyBinary(op token.Kind, l, r Value) (Value, error) {
 		case token.PLUS:
 			return StrVal(string(ls) + stringify(r)), nil
 		case token.STAR:
-			return StrVal(strings.Repeat(string(ls), int(toInt(r)))), nil
+			return repeatString(string(ls), toInt(r))
 		}
 	}
 	// list concatenation / repetition
@@ -1045,12 +1055,7 @@ func applyBinary(op token.Kind, l, r Value) (Value, error) {
 			}
 			return ListVal(append(append(ListVal{}, ll...), r)), nil
 		case token.STAR:
-			n := int(toInt(r))
-			out := ListVal{}
-			for i := 0; i < n; i++ {
-				out = append(out, ll...)
-			}
-			return out, nil
+			return repeatList(ll, toInt(r))
 		}
 	}
 
@@ -1138,9 +1143,15 @@ func intPow(base, exp int64) (int64, bool) {
 	if exp < 0 {
 		return 0, false
 	}
+	// Exponentiation by squaring: O(log exp) multiplies. Wrapping int64
+	// multiplication is a ring, so this equals the naive repeated product.
 	result := int64(1)
-	for i := int64(0); i < exp; i++ {
-		result *= base
+	for exp > 0 {
+		if exp&1 == 1 {
+			result *= base
+		}
+		base *= base
+		exp >>= 1
 	}
 	return result, true
 }

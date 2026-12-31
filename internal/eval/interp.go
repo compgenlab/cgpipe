@@ -104,7 +104,12 @@ func (ip *interp) expandTemplate(raw string, mode tmplMode) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
+			leave, err := ip.nest("${{…}}")
+			if err != nil {
+				return nil, err
+			}
 			s, err := ip.interpolate(stringify(v), modeString)
+			leave()
 			if err != nil {
 				return nil, err
 			}
@@ -121,6 +126,11 @@ func (ip *interp) expandTemplate(raw string, mode tmplMode) ([]string, error) {
 			}
 			buf.WriteString(s)
 			i = i + 2 + end + 1
+		case c == '$' && strings.HasPrefix(raw[i:], "$(("):
+			// $((…)) is shell arithmetic, not a $(…) command: pass the opener
+			// through and let the rest (with any ${…} resolved) follow as text.
+			buf.WriteString("$((")
+			i += 3
 		case c == '$' && i+1 < len(raw) && raw[i+1] == '(':
 			end := parenSpan(raw[i+2:])
 			if end < 0 {
@@ -153,6 +163,9 @@ func (ip *interp) expandTemplate(raw string, mode tmplMode) ([]string, error) {
 
 	result := []string{""}
 	for _, piece := range pieces {
+		if err := checkItems("@{…} expansion", mulSaturating(int64(len(result)), int64(len(piece)))); err != nil {
+			return nil, err
+		}
 		var next []string
 		for _, pre := range result {
 			for _, e := range piece {

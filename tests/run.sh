@@ -73,6 +73,14 @@ else
     fi
 fi
 
+# cap_memory limits a fixture's virtual memory (CGP_TEST_MEMCAP, in KiB; default
+# 4 GiB), so a fixture whose cgpipe allocates without bound fails on its own
+# instead of setting off the OOM killer. Where `ulimit -v` isn't supported it's a
+# no-op.
+cap_memory() {
+    ulimit -v "${CGP_TEST_MEMCAP:-4194304}" 2>/dev/null || true
+}
+
 PASS=0
 FAIL=0
 declare -a FAILED=()
@@ -150,6 +158,7 @@ run_stdout_fixture() {
     local rc
     (
         cd "$work" || exit 99
+        cap_memory
         export CGP
         # shellcheck disable=SC1090
         [ -f "$env_file" ] && . "$env_file"
@@ -209,6 +218,7 @@ run_runner_fixture() {
     local rc
     (
         cd "$work" || exit 99
+        cap_memory
         export CGP
         export PATH="$bindir:$PATH"
         export CGP_TEST_CAPTURE="$capture"

@@ -1,0 +1,18 @@
+# With the shell runner's autoexec on, a failing command in the middle of a body
+# fails the step (as `set -e` does in the scheduler templates), and the steps
+# that depend on it don't run. See .cgp.rc (1) and .cgp.err.
+cgp.runner.shell.autoexec = true
+
+mid.txt: {{
+    echo "mid: start"
+    false
+    echo "mid: after false (must not print)"
+    echo done > ${output}
+}}
+
+final.txt: mid.txt {{
+    echo "final: must not run"
+    cp ${input} ${output}
+}}
+
+@default: final.txt

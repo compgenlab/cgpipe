@@ -1,0 +1,10 @@
+# Repetition with a zero or negative count gives an empty result (as in Python),
+# and a large exponent is computed quickly (by squaring).
+print "[" + ("ab" * 0) + "]"
+print "[" + ("ab" * -1) + "]"
+print ([1, 2] * -3).length()
+print ([] * 1000000000000).length()
+print 1 ** 4000000000
+print (-1) ** 4000000001
+print 3 ** 5
+exit

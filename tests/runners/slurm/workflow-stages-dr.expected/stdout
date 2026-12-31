@@ -1,0 +1,27 @@
+# [dryrun.1] s1.bam
+#!/bin/bash
+#SBATCH -Q
+#SBATCH -J s1.bam
+
+set -eo pipefail
+JOB_ID=$SLURM_JOB_ID
+
+
+
+align s1.fq > s1.bam
+
+
+# [dryrun.2] s1.bam.bai
+#!/bin/bash
+#SBATCH -Q
+#SBATCH -J s1.bam.bai
+#SBATCH -d afterok:dryrun.1
+
+set -eo pipefail
+JOB_ID=$SLURM_JOB_ID
+
+
+
+index s1.bam
+
+
