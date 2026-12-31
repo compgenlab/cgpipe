@@ -12,7 +12,7 @@ Select with `-r NAME`, or set `cgp.runner` in the script or config.
 
 | Runner | What it does |
 |--------|--------------|
-| `shell` (default) | Assemble one bash script — printed to stdout, or executed if `cgp.runner.shell.autoexec` is set |
+| `shell` (default) | Assemble one bash script — printed to stdout, or executed if `cgp.runner.shell.autoexec` is set (each step under `set -euo pipefail`, after its `job.setup` lines; the first failing step stops the build) |
 | `slurm` | Submit each job with `sbatch`, wiring dependencies |
 | `sge` | Submit with `qsub` (Sun Grid Engine / OGE) |
 | `pbs` | Submit with `qsub` (PBS / Torque) |

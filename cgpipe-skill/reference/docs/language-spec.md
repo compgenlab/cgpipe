@@ -783,7 +783,7 @@ is stale-checked, scheduled, and present under `-dr`. Reserve `open(…,"w")` fo
 
 A bare argument is a **goal** (a target to build); with none, cgpipe builds `@default` (or the first target). `--name value` sets a script variable; single-hyphen flags are cgpipe's own options.
 
-The default runner is `shell`, which **assembles the stale targets into one runnable bash script (dependency order) and writes it to stdout — it does not execute.** Pipe it to `bash`, redirect it to a file, or set `cgp.runner.shell.autoexec = true` (e.g. in `~/.cgp/config`) to have cgp run it directly. The scheduler runners (`slurm`/`sge`/`pbs`/`batchq`) submit; `-dr` makes any runner render without executing/submitting.
+The default runner is `shell`, which **assembles the stale targets into one runnable bash script (dependency order) and writes it to stdout — it does not execute.** Pipe it to `bash`, redirect it to a file, or set `cgp.runner.shell.autoexec = true` (e.g. in `~/.cgp/config`) to have cgp run it directly. With autoexec, each step runs separately under `cgp.shell` (default `bash`) with the same `set -euo pipefail` as the emitted script, after its `job.setup` lines; a failing step stops the build, and the steps that depend on it don't run. The scheduler runners (`slurm`/`sge`/`pbs`/`batchq`) submit; `-dr` makes any runner render without executing/submitting.
 
 | Option | Meaning |
 |--------|---------|
