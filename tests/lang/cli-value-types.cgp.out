@@ -1,0 +1,10 @@
+007 string
+42 int
+0.5 float
+1000 float
+0.001 float
+inf string
+NaN string
++5 string
+0x10 string
+true bool

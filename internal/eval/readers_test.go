@@ -202,8 +202,17 @@ func TestReadTSVOptions(t *testing.T) {
 	if got := evalExprStr(t, `open("`+p+`").read_tsv(raw=true)[0]["id"]`, nil); got.typeName() != "string" {
 		t.Errorf("raw id type = %s, want string", got.typeName())
 	}
-	if got := evalExprStr(t, `open("`+p+`").read_tsv()[0]["id"]`, nil); got.typeName() != "int" {
-		t.Errorf("typed id = %s, want int", got.typeName())
+	// auto-typing keeps a leading-zero id as written (it isn't a plain number)…
+	if got := evalExprStr(t, `open("`+p+`").read_tsv()[0]["id"]`, nil); got.typeName() != "string" || stringify(got) != "01" {
+		t.Errorf("typed id = %s %q, want string \"01\"", got.typeName(), stringify(got))
+	}
+	// …and types a plain number
+	if got := evalExprStr(t, `open("`+p+`").read_tsv()[0]["n"]`, nil); got.typeName() != "int" {
+		t.Errorf("typed n = %s, want int", got.typeName())
+	}
+	// raw=true keeps even a plain number a string
+	if got := evalExprStr(t, `open("`+p+`").read_tsv(raw=true)[0]["n"]`, nil); got.typeName() != "string" {
+		t.Errorf("raw n type = %s, want string", got.typeName())
 	}
 	// header=false -> positional c0,c1 keys
 	p2 := tmpFile(t, "h.tsv", "a\tb\nc\td\n")

@@ -1,0 +1,12 @@
+# §6.5 A name declared with `var` and no value is unset: `?=` gives it its
+# default, and `+=` starts a list from nothing (no leading empty element).
+var x
+x ?= 5
+print "x = ${x}"
+
+var acc
+for s in ["a", "b"] {
+    acc += s
+}
+print "acc = [${acc}] (${acc.length()} items)"
+exit

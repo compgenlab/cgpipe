@@ -390,19 +390,24 @@ func (ip *interp) execVar(n *ast.Var) error {
 }
 
 func (ip *interp) execAssign(n *ast.Assign) error {
+	// `x ?= expr` only evaluates expr when x is unset (not bound, or declared
+	// with a bare `var x`): a default that runs a command or would fail is skipped
+	// when a value was already given.
+	if n.Op == token.QASSIGN && ip.isSet(n.Name) {
+		return nil
+	}
 	v, err := ip.eval(n.Value)
 	if err != nil {
 		return err
 	}
 	switch n.Op {
-	case token.ASSIGN:
+	case token.ASSIGN, token.QASSIGN:
 		ip.adoptHandle(ip.sc.assign(n.Name, v), v)
-	case token.QASSIGN:
-		if !ip.sc.has(n.Name) {
-			ip.adoptHandle(ip.sc.assign(n.Name, v), v)
-		}
 	case token.PLUSASSIGN:
 		cur, ok := ip.sc.get(n.Name)
+		if _, unset := cur.(UnsetVal); unset {
+			ok = false // `var acc` then `acc += x` starts the list at [x]
+		}
 		switch {
 		case !ok:
 			ip.sc.assign(n.Name, ListVal{v})
@@ -415,6 +420,17 @@ func (ip *interp) execAssign(n *ast.Assign) error {
 		}
 	}
 	return nil
+}
+
+// isSet reports whether name is bound to a value. A name declared with a bare
+// `var name` is bound but unset, so it counts as not set.
+func (ip *interp) isSet(name string) bool {
+	v, ok := ip.sc.get(name)
+	if !ok {
+		return false
+	}
+	_, unset := v.(UnsetVal)
+	return !unset
 }
 
 // execAssignIndex handles an index-target assignment `m[key] OP value`. The map
