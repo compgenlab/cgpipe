@@ -283,7 +283,7 @@ func ledgerStatus(w io.Writer, sch sched.Scheduler, lg *ledger.Ledger, outputMod
 		id := owners[path]
 		p := probeJob(id)
 		st := outputStatus(path, byID[id].SubmitTime, p.state, p.status, p.end, p.endOK)
-		fmt.Fprintf(w, "%s\t%s\t%s\n", path, id, st)
+		fmt.Fprintf(w, "%s\t%s\t%s\n", lg.Rel(path), id, st)
 	}
 	return nil
 }

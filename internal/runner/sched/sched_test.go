@@ -187,9 +187,11 @@ func TestPbsActiveAndState(t *testing.T) {
 		"j-queued": "Q", "j-run": "R", "j-hold": "H", "j-wait": "W",
 		"j-exit": "E", "j-complete": "C", "j-susp": "S",
 	})
+	// Waiting (W, for its start time) and suspended (S) jobs will still run, so
+	// they're active: a restart must reuse them, not submit a second writer.
 	active := map[string]bool{
 		"j-queued": true, "j-run": true, "j-hold": true,
-		"j-wait": false, "j-exit": false, "j-complete": false, "j-susp": false,
+		"j-wait": true, "j-exit": false, "j-complete": false, "j-susp": true,
 		"j-unknown": false, // qstat -f exits non-zero
 	}
 	for id, want := range active {
@@ -209,6 +211,29 @@ func TestPbsActiveAndState(t *testing.T) {
 	}
 }
 
+// Every SGE or SLURM state the report calls queued or running also counts as
+// active for reuse, including compound SGE codes and SLURM's suspended and
+// requeued states.
+func TestActiveMatchesLiveStates(t *testing.T) {
+	for word, want := range map[string]string{
+		"qw": "queued", "hqw": "queued", "hRwq": "queued", "r": "running", "Rr": "running",
+		"t": "running", "s": "running", "S": "running", "T": "running", "Rs": "running",
+		"Eqw": "failed", "Ehqw": "failed", "dr": "failed", "dRt": "failed", "": "",
+	} {
+		if got := sgeStateFor(word); got != want {
+			t.Errorf("sgeStateFor(%q) = %q, want %q", word, got, want)
+		}
+	}
+	for word, want := range map[string]string{
+		"SUSPENDED": "running", "STOPPED": "running", "REQUEUED": "queued",
+		"REQUEUE_HOLD": "queued", "COMPLETING": "running", "CANCELLED": "failed",
+	} {
+		if got := slurmStateFor(word); got != want {
+			t.Errorf("slurmStateFor(%q) = %q, want %q", word, got, want)
+		}
+	}
+}
+
 func TestSlurmActiveAndState(t *testing.T) {
 	installScontrolStatus(t, map[string]string{
 		"j-pending": "JobState=PENDING Reason=None",
@@ -217,9 +242,10 @@ func TestSlurmActiveAndState(t *testing.T) {
 		"j-done":    "JobState=COMPLETED Reason=None",
 		"j-fail":    "JobState=FAILED Reason=NonZeroExitCode",
 		"j-cancel":  "JobState=CANCELLED Reason=None",
+		"j-susp":    "JobState=SUSPENDED Reason=None",
 	})
 	active := map[string]bool{
-		"j-pending": true, "j-run": true,
+		"j-pending": true, "j-run": true, "j-susp": true,
 		"j-dep":  false, // pending but dependency can never be satisfied
 		"j-done": false, "j-fail": false, "j-cancel": false,
 		"j-unknown": false, // aged out of scontrol

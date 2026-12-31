@@ -40,6 +40,17 @@ record can never corrupt more than its own trailing line, and two runs touching
 the same ledger at once simply each write their own file. The files are plain text
 — you can `cat`, `grep`, or `jq` them directly.
 
+Outputs are owned by **full path**: each job records its working directory, so two
+projects that share one ledger (say, `cgp.ledger` set in `~/.cgp/config`) and both
+write `out/s1.bam` don't collide. `cgp ledger status` still shows paths relative to
+the directory you run it from.
+
+> **One submit host per ledger at a time.** Nothing is corrupted if several hosts
+> write one ledger at once, but ownership is ordered by each host's clock, so clock
+> skew between hosts can hand an output to the wrong job, and `vacuum` can't tell
+> whether another host is still writing. Submit from one host, and vacuum when no
+> run is active.
+
 ## Restart is timestamp-based
 
 Restarting is make-style and needs no ledger: an output rebuilds if it is **missing
@@ -167,9 +178,10 @@ on others only the submit-time lower bound is enforced.
 The ledger keeps full history, accumulating one record per submission. `vacuum`
 rewrites the directory as a single compacted `snapshot.jsonl` containing only the
 jobs that still own a current output — the last owner of each path always
-survives, even if it failed. Per-process logs still being appended by a live run
-are left in place and reclaimed by a later vacuum once idle. Run it when nothing
-else is writing the ledger.
+survives, even if it failed. A log is left in place, for a later vacuum, if a live
+run on this host is still appending to it, if it changed while vacuum ran, or if
+another host wrote it in the last 10 minutes. Run it when nothing else is writing
+the ledger.
 
 The ledger takes no cross-process lock — each run appends only to its own file —
 so there is no `unlock` subcommand and never a stale lock to clear.
