@@ -1,0 +1,21 @@
+#!/bin/bash
+#SBATCH -Q
+#SBATCH -J s1.vcf.tsv
+#SBATCH -d afterok:502
+
+set -eo pipefail
+JOB_ID=$SLURM_JOB_ID
+
+
+
+printf '#chrom\tpos\tref\talt\tdepth\talt_reads\n' > s1.vcf.tsv
+awk -v min=2 '
+NR==FNR {if ($0 ~ /^>/) chrom = substr($1, 2); else ref = ref $0; next}
+{for (i = 1; i <= length($3); i++) {
+pos = $2 + i - 1; b = substr($3, i, 1); depth[pos]++
+if (b != substr(ref, pos, 1)) alt[pos, b]++ }}
+END {for (k in alt) if (alt[k] >= min) {
+split(k, pb, SUBSEP)
+print chrom "\t" pb[1] "\t" substr(ref, pb[1], 1) "\t" pb[2] "\t" depth[pb[1]] "\t" alt[k] }}' \
+data/ref.fa s1.aln.tsv | sort -k2,2n >> s1.vcf.tsv
+

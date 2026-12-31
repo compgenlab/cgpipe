@@ -14,6 +14,7 @@ shape is identical.
 | [04-sample-sheet](04-sample-sheet/) | read a TSV sample sheet, scatter per sample, then gather a cohort summary — in one script | `cgp pipeline.cgp \| bash` |
 | [05-stage-workflow](05-stage-workflow/) | chaining two standalone pipelines with `stage` / `export` | `cgp workflow.cgp --raw data/raw.txt` |
 | [06-cluster-resources](06-cluster-resources/) | the same pipeline rendered for local bash *or* a scheduler | `cgp -dr -r slurm pipeline.cgp` |
+| [quickstart](quickstart/) | the [Quickstart](../docs/quickstart/) pipelines: trim + stats, a sample sheet, align + variant calling as two pipelines or one workflow | `cgp wgs.cgp \| bash` |
 
 ## Running
 

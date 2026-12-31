@@ -1,0 +1,5 @@
+# Quickstart page 3: re-running align.cgp while its jobs from the first run
+# (setup.sh: 501-506) are all still queued submits nothing new. The ledger says
+# who owns each output, and every job is reused.
+cgp.ledger = "led"
+include "align.cgp"

@@ -1,0 +1,6 @@
+# reuse: s1.trimmed.fq already owned by active job 501
+# reuse: s1.aln.tsv already owned by active job 502
+# reuse: s2.trimmed.fq already owned by active job 503
+# reuse: s2.aln.tsv already owned by active job 504
+# reuse: s3.trimmed.fq already owned by active job 505
+# reuse: s3.aln.tsv already owned by active job 506

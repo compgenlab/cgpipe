@@ -1,0 +1,24 @@
+#!/usr/bin/env cgp
+#
+# Quickstart 1: trim one sample's reads, then summarize them.
+#
+#   cgp -dr first.cgp        # show the script cgp would run
+#   cgp first.cgp | bash     # run it
+#   cat s1.stats.tsv
+
+# Trim trailing Ns from each read and drop reads shorter than 12 bases.
+# `%` matches the sample name: s1.trimmed.fq is made from data/s1.fq.
+%.trimmed.fq: data/%.fq {{
+    awk 'NR%4==1 {h=$0} NR%4==2 {s=$0; sub(/N+$/, "", s)}
+         NR%4==0 {if (length(s) >= 12) print h "\n" s "\n+\n" substr($0, 1, length(s))}' \
+        ${input} > ${output}
+}}
+
+# Count reads, mean read length and GC content.
+%.stats.tsv: %.trimmed.fq {{
+    awk -v s=${stem} 'NR%4==2 {n++; len += length($0); gc += gsub(/[GC]/, "")}
+         END {printf "%s\t%d\t%.1f\t%.1f\n", s, n, len/n, 100*gc/len}' \
+        ${input} > ${output}
+}}
+
+@default: s1.stats.tsv

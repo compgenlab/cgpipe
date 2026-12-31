@@ -4,6 +4,8 @@
 cgp.runner.shell.autoexec = true
 
 summary.txt: ${text} {{
-    printf "lines: %s\nwords: %s\n" "$(wc -l < ${input})" "$(wc -w < ${input})" > ${output}
+    # \$(…) runs in the job's shell. Unescaped, cgp would run it while rendering
+    # the script, before clean.txt exists (and under -dr, where it never will).
+    printf "lines: %s\nwords: %s\n" "\$(wc -l < ${input})" "\$(wc -w < ${input})" > ${output}
 }}
 @default: summary.txt

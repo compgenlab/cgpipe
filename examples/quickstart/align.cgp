@@ -1,0 +1,37 @@
+#!/usr/bin/env cgp
+#
+# Quickstart 3a: trim and align every sample. A complete pipeline on its own.
+#
+#   cgp align.cgp | bash
+#
+# The "aligner" is a toy written in awk: it places each read where its first 8
+# bases match the reference exactly. In a real pipeline this body would be
+# `bwa mem ... | samtools sort -o ${output}`; nothing else changes.
+
+ref     ?= "data/ref.fa"
+samples ?= "data/samples.tsv"
+
+var alns
+for row in open(samples).read_tsv() {
+    s = row["sample"]
+    alns += s + ".aln.tsv"
+
+    ${s}.trimmed.fq: ${row["fastq"]} {{
+        awk 'NR%4==1 {h=$0} NR%4==2 {s=$0; sub(/N+$/, "", s)}
+             NR%4==0 {if (length(s) >= 12) print h "\n" s "\n+\n" substr($0, 1, length(s))}' \
+            ${input} > ${output}
+    }}
+
+    # One line per placed read: read name, 1-based position, sequence.
+    ${s}.aln.tsv: ${s}.trimmed.fq ${ref} {{
+        job.procs = 2
+        job.mem = "1G"
+        --
+        awk 'NR==FNR {if ($0 !~ /^>/) ref = ref $0; next}
+             FNR%4==1 {name = substr($0, 2)}
+             FNR%4==2 {p = index(ref, substr($0, 1, 8)); if (p) print name "\t" p "\t" $0}' \
+            ${ref} ${s}.trimmed.fq > ${output}
+    }}
+}
+
+@default: @{alns}
