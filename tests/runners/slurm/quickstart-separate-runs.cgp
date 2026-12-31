@@ -1,0 +1,7 @@
+# Quickstart page 3 (docs/quickstart/03-align-then-call.md): two separate runs,
+# kept in step by the ledger. setup.sh submits align.cgp (jobs 501-506); its
+# alignment jobs (502, 504, 506) are still running (.responses/). This run
+# submits varcall.cgp, the unchanged example, and each calling job must wait on
+# the alignment job for its sample: afterok:502, :504, :506.
+cgp.ledger = "led"
+include "varcall.cgp"

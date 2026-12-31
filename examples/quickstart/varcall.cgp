@@ -1,0 +1,44 @@
+#!/usr/bin/env cgp
+#
+# Quickstart 3b: call variants from the alignments align.cgp makes. Also a
+# complete pipeline on its own: it only needs the *.aln.tsv files to exist, or to
+# be on their way (see the ledger, in the quickstart).
+#
+#   cgp varcall.cgp | bash
+#   cat cohort.vcf.tsv
+#
+# The caller is a toy in awk: it piles up the bases at each position and reports
+# a variant where at least 2 reads disagree with the reference. In a real pipeline
+# this body would be `bcftools mpileup ... | bcftools call ...`.
+
+ref     ?= "data/ref.fa"
+samples ?= "data/samples.tsv"
+min_alt ?= 2
+
+var vcfs
+for row in open(samples).read_tsv() {
+    s = row["sample"]
+    vcfs += s + ".vcf.tsv"
+
+    ${s}.vcf.tsv: ${s}.aln.tsv ${ref} {{
+        printf '#chrom\tpos\tref\talt\tdepth\talt_reads\n' > ${output}
+        awk -v min=${min_alt} '
+            NR==FNR {if ($0 ~ /^>/) chrom = substr($1, 2); else ref = ref $0; next}
+            {for (i = 1; i <= length($3); i++) {
+                 pos = $2 + i - 1; b = substr($3, i, 1); depth[pos]++
+                 if (b != substr(ref, pos, 1)) alt[pos, b]++ }}
+            END {for (k in alt) if (alt[k] >= min) {
+                     split(k, pb, SUBSEP)
+                     print chrom "\t" pb[1] "\t" substr(ref, pb[1], 1) "\t" pb[2] "\t" depth[pb[1]] "\t" alt[k] }}' \
+            ${ref} ${s}.aln.tsv | sort -k2,2n >> ${output}
+    }}
+}
+
+# Gather every sample's calls into one table, with a sample column.
+cohort.vcf.tsv: @{vcfs} {{
+    printf 'sample\tchrom\tpos\tref\talt\tdepth\talt_reads\n' > ${output}
+    awk 'FNR==1 {s = FILENAME; sub(/\.vcf\.tsv$/, "", s)} !/^#/ {print s "\t" $0}' \
+        ${input} >> ${output}
+}}
+
+@default: cohort.vcf.tsv

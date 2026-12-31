@@ -4,7 +4,9 @@ cgpipe is a small language and runner for generating and submitting job scripts.
 write `output: input` rules with shell bodies; cgpipe builds the dependency graph and
 runs the work locally or on a scheduler (SLURM, SGE, PBS, BatchQ).
 
-New here? Start with **[Getting Started](02-Getting_Started.md)**.
+New here? The **[Quickstart](quickstart/)** takes 15 minutes: a sample sheet, alignment and
+variant calling, run locally and on SLURM, and the same pipeline next to Snakemake
+and Nextflow. Then read **[Getting Started](02-Getting_Started.md)** for the full picture.
 
 ## Contents
 
@@ -28,6 +30,7 @@ New here? Start with **[Getting Started](02-Getting_Started.md)**.
 | 16 | [Glossary](16-Glossary.md) | Terminology used throughout |
 | 17 | [Troubleshooting](17-Troubleshooting.md) | Debugging tools, common errors |
 | 18 | [Comparisons](18-Comparisons.md) | How cgpipe compares to Snakemake, Nextflow, WDL |
+| — | [Quickstart](quickstart/) | Five short pages: first pipeline, sample sheets, align + call, SLURM, vs Snakemake/Nextflow |
 | — | [Language Specification](language-spec.md) | The precise, normative reference |
 | — | [Tutorials index](07-Pipeline_Tutorials.md) | The fourteen worked tutorials |
 | — | [Cookbook](cookbook/) | End-to-end recipes for real workflows (DNA-seq, RNA-seq, ChIP/ATAC, …) |
@@ -36,7 +39,8 @@ New here? Start with **[Getting Started](02-Getting_Started.md)**.
 
 ## I want to…
 
-- **…write my first pipeline.** → [Getting Started](02-Getting_Started.md) → [Tutorial 1: Hello, target](tutorials/01-hello.md).
+- **…write my first pipeline.** → the [Quickstart](quickstart/), or [Getting Started](02-Getting_Started.md) → [Tutorial 1: Hello, target](tutorials/01-hello.md).
+- **…run separate pipelines (align, then call) that stay in step.** → [Quickstart 3](quickstart/03-align-then-call.md), [The Ledger](11-The_Ledger.md).
 - **…start from a real-workflow template.** → the [Cookbook](cookbook/) (DNA-seq, RNA-seq, ChIP/ATAC, joint genotyping, …).
 - **…look up a syntax detail.** → [Language Syntax](03-Language_Syntax.md), [Build Targets](05-Build_Targets.md), [Methods Reference](04-Methods_Reference.md).
 - **…fan out work over chromosomes / samples / lanes.** → [Tutorial 4: Map-reduce](tutorials/04-map-reduce.md) (in-file) and [Tutorial 11: Sample sheets](tutorials/11-sample-sheets.md) (scatter + gather from a TSV).

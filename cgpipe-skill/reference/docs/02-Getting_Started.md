@@ -117,6 +117,9 @@ GOOS=linux GOARCH=arm64 go build -o cgpipe-linux-arm64 ./cmd/cgpipe
 
 ### Write your first pipeline
 
+> In a hurry? The [Quickstart](quickstart/) covers the same ground in five short
+> pages, ending with a variant-calling workflow on SLURM.
+
 A pipeline is a `.cgp` file. Make one called `copy.cgp`:
 
 ```

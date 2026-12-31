@@ -1,0 +1,36 @@
+#!/usr/bin/env cgp
+#
+# Quickstart 2: the same two steps for every sample in a sample sheet, then one
+# cohort table. Scatter and gather in one file.
+#
+#   cgp qc.cgp | bash
+#   cat cohort.stats.tsv
+
+samples ?= "data/samples.tsv"
+
+var stats
+for row in open(samples).read_tsv() {
+    s = row["sample"]
+    stats += s + ".stats.tsv"
+
+    ${s}.trimmed.fq: ${row["fastq"]} {{
+        awk 'NR%4==1 {h=$0} NR%4==2 {s=$0; sub(/N+$/, "", s)}
+             NR%4==0 {if (length(s) >= 12) print h "\n" s "\n+\n" substr($0, 1, length(s))}' \
+            ${input} > ${output}
+    }}
+}
+
+# One rule covers every sample's stats (`%` is the sample name).
+%.stats.tsv: %.trimmed.fq {{
+    awk -v s=${stem} 'NR%4==2 {n++; len += length($0); gc += gsub(/[GC]/, "")}
+         END {printf "%s\t%d\t%.1f\t%.1f\n", s, n, len/n, 100*gc/len}' \
+        ${input} > ${output}
+}}
+
+# The gather: it needs every sample's stats, so it runs after all of them.
+cohort.stats.tsv: @{stats} {{
+    printf 'sample\treads\tmean_len\tgc_pct\n' > ${output}
+    cat ${input} >> ${output}
+}}
+
+@default: cohort.stats.tsv

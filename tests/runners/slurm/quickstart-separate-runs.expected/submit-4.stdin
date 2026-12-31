@@ -1,0 +1,14 @@
+#!/bin/bash
+#SBATCH -Q
+#SBATCH -J cohort.vcf.tsv
+#SBATCH -d afterok:1001:1002:1003
+
+set -eo pipefail
+JOB_ID=$SLURM_JOB_ID
+
+
+
+printf 'sample\tchrom\tpos\tref\talt\tdepth\talt_reads\n' > cohort.vcf.tsv
+awk 'FNR==1 {s = FILENAME; sub(/\.vcf\.tsv$/, "", s)} !/^#/ {print s "\t" $0}' \
+s1.vcf.tsv s2.vcf.tsv s3.vcf.tsv >> cohort.vcf.tsv
+

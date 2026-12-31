@@ -1,0 +1,12 @@
+#!/usr/bin/env cgp
+#
+# Quickstart 3c: run align.cgp and then varcall.cgp as one command. Each stage is
+# the unchanged standalone pipeline; the workflow only says the order and passes
+# the arguments along.
+#
+#   cgp wgs.cgp | bash
+
+samples ?= "data/samples.tsv"
+
+stage align align.cgp   --samples ${samples}
+stage call  varcall.cgp --samples ${samples}

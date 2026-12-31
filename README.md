@@ -20,6 +20,10 @@ scale.
 > the cgpipe language. The JVM version remains available and supported at
 > `compgen-io/cgpipe-jvm`.
 
+**New to cgpipe?** Start with the [Quickstart](docs/quickstart/): fifteen minutes from
+nothing to a variant-calling workflow on SLURM, plus the same pipeline in
+Snakemake and Nextflow.
+
 ```sh
 cgp pipeline.cgp                 # build @default (or the first target)
 cgp pipeline.cgp out.bam         # build a specific target
