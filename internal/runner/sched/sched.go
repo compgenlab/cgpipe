@@ -754,10 +754,36 @@ func (b *backend) Submit(t *eval.Target, deps []string) (string, error) {
 	return id, nil
 }
 
+// oneLineValues keeps each job.* string on one line: the templates put these
+// values into directive lines (`#SBATCH -J ${job.name}`), so a newline or other
+// control character, e.g. from a sample-sheet cell, would otherwise start a new
+// directive. Control characters become "_". job.setup and job.custom are lists of
+// lines meant to be emitted as written, so they're left alone.
+func oneLineValues(vars map[string]eval.Value) {
+	for k, v := range vars {
+		if !strings.HasPrefix(k, "job.") || k == "job.setup" || k == "job.custom" {
+			continue
+		}
+		sv, ok := v.(eval.StrVal)
+		if !ok || strings.IndexFunc(string(sv), isControl) < 0 {
+			continue
+		}
+		vars[k] = eval.StrVal(strings.Map(func(r rune) rune {
+			if isControl(r) {
+				return '_'
+			}
+			return r
+		}, string(sv)))
+	}
+}
+
+func isControl(r rune) bool { return r < 0x20 || r == 0x7f }
+
 // finalizeVars applies the scheduler/config normalization shared by Submit and
 // SubmitArray: mem/gpu normalization, runner-owned defaults, the body and
 // input/output lists, and the dependency directive.
 func (b *backend) finalizeVars(vars map[string]eval.Value, body string, inputs, outputs, deps []string) {
+	oneLineValues(vars)
 	if m, ok := vars["job.mem"]; ok && b.sch.PrepareMem != nil {
 		vars["job.mem"] = eval.StrVal(b.sch.PrepareMem(eval.Stringify(m)))
 	}

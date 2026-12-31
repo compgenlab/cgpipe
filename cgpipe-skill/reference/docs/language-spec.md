@@ -143,6 +143,8 @@ Escaping: inside a `"…"` string literal a backslash introduces an escape. The 
 
 > **Note — `$(cmd)` and dry runs.** Because `$(cmd)` runs while the body is *rendered*, it also runs under `cgp -dr` (the script is rendered to be shown, which evaluates the substitution). This is intentional: a dry run reports the script that would run, including the resolved output of any render-time `$(cmd)`. When you want the command deferred to the job's own shell at runtime, write `\$(cmd)` (see [§6.1](#61-the-body-is-a-template)) — that form is emitted verbatim and never runs at render time.
 
+> **Warning — values inside `$(cmd)` are not quoted.** `${…}` inside a render-time `$(…)` is replaced by the value's text as is, and the result runs on the submit host. A value from outside the script (a sample-sheet cell, a CLI argument) that contains `;`, `$(…)` or a space can therefore change what runs, even under `-dr`. Keep render-time commands to values you control. For anything else, pass the value to the job's shell with `\$(…)`, or check it first (e.g. `if id.sub("[A-Za-z0-9_.-]", "") != "" { exit 1 }`).
+
 ---
 
 ## 5. Statements and control flow

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 )
@@ -85,5 +86,40 @@ func TestSubNamedSettingsBatchq(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q\n--- got ---\n%s", want, out)
 		}
+	}
+}
+
+// A fan-out file name is data, never code. A name containing $(…) or ${…} must
+// not run or resolve when the job is rendered (even under -dr), and shell
+// metacharacters in it must not split the job's command.
+func TestSubFanOutFileNameIsQuoted(t *testing.T) {
+	t.Chdir(t.TempDir())
+	marker := "rendered-marker"
+	evil := "x$(touch " + marker + ")${HOME};y z.fq"
+	out := renderSub(t, "-r", "slurm", "gzip", "-c", "{}", "--", evil)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatalf("$(…) in a fan-out file name ran at render time")
+	}
+	want := "gzip -c 'x$(touch " + marker + ")${HOME};y z.fq'"
+	if !strings.Contains(out, want) {
+		t.Errorf("want the file name single-quoted, verbatim:\n  %s\n--- got ---\n%s", want, out)
+	}
+}
+
+// An ordinary file name renders unquoted, exactly as before.
+func TestSubFanOutPlainFileNameUnchanged(t *testing.T) {
+	t.Chdir(t.TempDir())
+	out := renderSub(t, "-r", "slurm", "gzip", "-c", "{}", "--", "data/s1.fq")
+	if !strings.Contains(out, "gzip -c data/s1.fq") {
+		t.Errorf("plain file name changed:\n%s", out)
+	}
+}
+
+// Placeholder variants are quoted too, and the text around them is untouched.
+func TestSubFanOutPlaceholderVariantsQuoted(t *testing.T) {
+	t.Chdir(t.TempDir())
+	out := renderSub(t, "-r", "slurm", "cp", "{}", "{@.fq}.bak", "--", "in dir/a b.fq")
+	if !strings.Contains(out, "cp 'in dir/a b.fq' 'a b'.bak") {
+		t.Errorf("placeholder variants not quoted as expected:\n%s", out)
 	}
 }

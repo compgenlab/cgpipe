@@ -58,3 +58,26 @@ func TestMarkerCollisionAvoided(t *testing.T) {
 		t.Errorf("marker collides with body content:\n%s", got)
 	}
 }
+
+// Paths and the image reach the engine's command line as single shell words: a
+// directory with a space or a $ in it can't split the command or run anything.
+// Invalid env names are skipped, since no shell variable can carry them.
+func TestWrapQuotesPaths(t *testing.T) {
+	for _, engine := range []string{"docker", "singularity"} {
+		got := Wrap("echo hi", Spec{
+			Engine: engine, Image: "img:1", WorkingDir: "/w/my dir",
+			Inputs: []string{"/data/x$(id)/a.fq"}, Env: []string{"OK_NAME", "bad;name"},
+		})
+		for _, want := range []string{"'/w/my dir:/w/my dir'", "'/w/my dir'", "'/data/x$(id):/data/x$(id)'"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: missing %q in:\n%s", engine, want, got)
+			}
+		}
+		if strings.Contains(got, "bad;name") {
+			t.Errorf("%s: invalid env name passed through:\n%s", engine, got)
+		}
+		if !strings.Contains(got, "OK_NAME") {
+			t.Errorf("%s: valid env name dropped:\n%s", engine, got)
+		}
+	}
+}

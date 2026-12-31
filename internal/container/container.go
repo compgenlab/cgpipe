@@ -6,8 +6,15 @@ package container
 
 import (
 	"path/filepath"
+	"regexp"
 	"strings"
+
+	"github.com/compgenlab/cgpipe/internal/shellquote"
 )
+
+// envNameRe is a valid environment variable name. Other names can't be passed
+// through (no shell can hold them) and are skipped.
+var envNameRe = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // Spec describes how to wrap a body. Engine and Image being empty means "don't
 // wrap" (Wrap returns the body unchanged).
@@ -68,9 +75,9 @@ func renderDocker(s Spec, mounts []string, wd, shell string) string {
 	var b strings.Builder
 	b.WriteString("docker run --rm")
 	for _, m := range mounts {
-		b.WriteString(" \\\n    -v " + m + ":" + m)
+		b.WriteString(" \\\n    -v " + shellquote.Word(m+":"+m))
 	}
-	b.WriteString(" \\\n    -w " + wd)
+	b.WriteString(" \\\n    -w " + shellquote.Word(wd))
 	if s.UserMap {
 		b.WriteString(" \\\n    -u $(id -u):$(id -g)")
 	}
@@ -82,12 +89,14 @@ func renderDocker(s Spec, mounts []string, wd, shell string) string {
 		b.WriteString(" \\\n    --gpus " + spec)
 	}
 	for _, e := range s.Env {
-		b.WriteString(" \\\n    -e " + e)
+		if envNameRe.MatchString(e) {
+			b.WriteString(" \\\n    -e " + e)
+		}
 	}
 	for _, o := range s.Opts {
 		b.WriteString(" \\\n    " + o)
 	}
-	b.WriteString(" \\\n    " + s.Image)
+	b.WriteString(" \\\n    " + shellquote.Word(s.Image))
 	b.WriteString(" \\\n    " + shell + " \"$__cgpipe_body\"")
 	return b.String()
 }
@@ -96,19 +105,21 @@ func renderSingularity(s Spec, mounts []string, wd, shell string) string {
 	var b strings.Builder
 	b.WriteString("singularity exec")
 	for _, m := range mounts {
-		b.WriteString(" \\\n    -B " + m + ":" + m)
+		b.WriteString(" \\\n    -B " + shellquote.Word(m+":"+m))
 	}
-	b.WriteString(" \\\n    --pwd " + wd)
+	b.WriteString(" \\\n    --pwd " + shellquote.Word(wd))
 	if s.GPU != "" {
 		b.WriteString(" \\\n    --nv")
 	}
 	for _, e := range s.Env {
-		b.WriteString(" \\\n    --env " + e + "=\"$" + e + "\"")
+		if envNameRe.MatchString(e) {
+			b.WriteString(" \\\n    --env " + e + "=\"$" + e + "\"")
+		}
 	}
 	for _, o := range s.Opts {
 		b.WriteString(" \\\n    " + o)
 	}
-	b.WriteString(" \\\n    " + normalizeSingularityImage(s.Image))
+	b.WriteString(" \\\n    " + shellquote.Word(normalizeSingularityImage(s.Image)))
 	b.WriteString(" \\\n    " + shell + " \"$__cgpipe_body\"")
 	return b.String()
 }
