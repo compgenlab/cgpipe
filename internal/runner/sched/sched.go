@@ -171,11 +171,18 @@ func slurmActive(id string) bool {
 			}
 		}
 	}
-	if state != "PENDING" && state != "RUNNING" {
+	if !isLive(slurmStateFor(state)) {
 		return false
 	}
 	return reason != "DependencyNeverSatisfied"
 }
+
+// isLive reports whether a report-vocabulary state is one a job can still
+// produce its outputs from: queued or running. Each scheduler's *Active check is
+// derived from its *StateFor mapping through this, so the two can't disagree
+// (a restart must never resubmit a job that is still live, which would leave
+// two jobs writing one output).
+func isLive(state string) bool { return state == "queued" || state == "running" }
 
 // slurmStatus returns the native SLURM JobState word (e.g. "PENDING", "RUNNING",
 // "COMPLETED") from `scontrol -o show job`, or "" if the job is unknown (aged out).
@@ -201,9 +208,9 @@ func slurmState(id string) string { return slurmStateFor(slurmStatus(id)) }
 // folds into "failed" here — `cgp status` distinguishes it separately.
 func slurmStateFor(word string) string {
 	switch word {
-	case "PENDING":
+	case "PENDING", "REQUEUED", "REQUEUE_HOLD", "REQUEUE_FED", "RESV_DEL_HOLD":
 		return "queued"
-	case "RUNNING", "CONFIGURING", "COMPLETING", "RESIZING":
+	case "RUNNING", "CONFIGURING", "COMPLETING", "RESIZING", "SUSPENDED", "STOPPED", "SIGNALING", "STAGE_OUT":
 		return "running"
 	case "COMPLETED":
 		return "done"
@@ -298,13 +305,7 @@ func batchqPickStatus(id, out string) string {
 // batchqActive reports whether a BatchQ job is still pending or running. The end
 // states (SUCCESS, FAILED, CANCELED) are NOT active, so a canceled/finished job
 // is treated as stale and resubmitted rather than reused.
-func batchqActive(id string) bool {
-	switch batchqStatus(id) {
-	case "USERHOLD", "WAITING", "QUEUED", "PROXYQUEUED", "RUNNING":
-		return true
-	}
-	return false
-}
+func batchqActive(id string) bool { return isLive(batchqStateFor(batchqStatus(id))) }
 
 // batchqState maps a BatchQ status to the report vocabulary; "" means unknown.
 func batchqState(id string) string { return batchqStateFor(batchqStatus(id)) }
@@ -369,27 +370,28 @@ func sgeStatus(id string) string {
 // sgeActive reports whether an SGE job is still queued, running, or suspended.
 // Unlike a bare `qstat -j` exit-code check, an error (Eqw) or deletion (dr/dt)
 // state counts as stale, so the target is resubmitted rather than reused.
-func sgeActive(id string) bool {
-	switch sgeStatus(id) {
-	case "qw", "hqw", "hRwq", "r", "t", "Rr", "Rt", "s", "S", "T":
-		return true
-	}
-	return false
-}
+func sgeActive(id string) bool { return isLive(sgeStateFor(sgeStatus(id))) }
 
 // sgeState maps an SGE state code to the report vocabulary; "" means unknown.
 func sgeState(id string) string { return sgeStateFor(sgeStatus(id)) }
 
 // sgeStateFor maps a native SGE state code to the 4-value report vocabulary;
 // "" means unknown.
+//
+// An SGE state is a combination of letters (qw, hqw, hRwq, r, Rr, t, s, S, T,
+// Rs, Eqw, dr, dRt, …), so it's read letter by letter: E (error) or d (being
+// deleted) is failed; otherwise r/t/s/S/T (running, transferring, suspended) is
+// running; otherwise q/w/h (queued, waiting, held) is queued.
 func sgeStateFor(word string) string {
-	switch word {
-	case "qw", "hqw", "hRwq":
-		return "queued"
-	case "r", "t", "Rr", "Rt", "s", "S", "T":
-		return "running"
-	case "Eqw", "dr", "dt":
+	switch {
+	case word == "":
+		return ""
+	case strings.ContainsAny(word, "Ed"):
 		return "failed"
+	case strings.ContainsAny(word, "rtsST"):
+		return "running"
+	case strings.ContainsAny(word, "qwh"):
+		return "queued"
 	}
 	return ""
 }
@@ -411,15 +413,13 @@ func pbsStatus(id string) string {
 	return ""
 }
 
-// pbsActive reports whether a PBS/Torque job is still queued, running, or held.
-// Completed (C) or exiting (E) jobs — which `qstat` keeps listing for a while —
-// count as stale, so the target is resubmitted rather than reused.
+// pbsActive reports whether a PBS/Torque job is still queued, running, held,
+// waiting, in transit, or suspended. Completed (C) or exiting (E) jobs — which
+// `qstat` keeps listing for a while — count as stale, so the target is
+// resubmitted rather than reused.
 func pbsActive(id string) bool {
-	switch pbsStatus(id) {
-	case "Q", "R", "H":
-		return true
-	}
-	return false
+	st := pbsStatus(id)
+	return st != "E" && isLive(pbsStateFor(st))
 }
 
 // pbsState maps a PBS job_state to the report vocabulary; "" means unknown.
@@ -544,6 +544,8 @@ func newBackend(p *eval.Program, sch Scheduler, opts Options) (*backend, error) 
 	wd := opts.Dir
 	if wd == "" {
 		wd, _ = os.Getwd()
+	} else if a, err := filepath.Abs(wd); err == nil {
+		wd = a // recorded per job; outputs are owned relative to it
 	}
 	b := &backend{prog: p, sch: sch, opts: opts, shell: shell, globalHold: gh, user: os.Getenv("USER"), wd: wd}
 	if v, ok := p.Get("cgp.run_id"); ok {
@@ -556,6 +558,7 @@ func newBackend(p *eval.Program, sch Scheduler, opts Options) (*backend, error) 
 		if err != nil {
 			return nil, fmt.Errorf("ledger: %w", err)
 		}
+		lg.SetDir(wd) // look outputs up where this run's jobs run
 		b.ledger = lg
 	}
 	if err := b.resolveTemplate(); err != nil {

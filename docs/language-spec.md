@@ -540,9 +540,9 @@ The ledger is a **directory** of append-only JSON-lines (JSONL) files; `cgp.ledg
 The `submit_time` field (whole seconds) is the job's recorded submission time, used to order `cgp ledger dump`/`search` output; the `ts` header (nanoseconds) is the separate fold-ordering key.
 
 ### 10.3 Ownership and vacuum
-- **Lookup:** the folded view maps each output path to the job id of the latest record that produced it.
+- **Lookup:** the folded view maps each output path to the job id of the latest record that produced it. Paths are **absolute**: a relative output is resolved against the working directory recorded with its job, and a lookup resolves against the run's working directory. So two projects that share one ledger and both write `out/s1.bam` own two different files. Symlinks are not resolved; the same file reached by two paths counts as two outputs.
 - **Claim (last job wins):** a submitted job appends a record listing its outputs; on the next fold, that record's ordering key supersedes any earlier claim of the same path. Recency is encoded by the `(ts, host, pid, seq)` order — no ordering column or in-place update needed. This covers both "previous owner failed" and "previous owner succeeded but an input changed, so a new job re-produces the output."
-- **Vacuum** (`cgp ledger vacuum`): re-fold the directory, write the jobs that still own at least one output to a fresh `snapshot.jsonl` (temp file + atomic rename), then remove the per-process logs that were folded. The last owner of each path survives even if it failed. Logs still being appended by a live local process are left in place and reclaimed by a later vacuum once idle, so run it when the ledger is otherwise quiet.
+- **Vacuum** (`cgp ledger vacuum`): re-fold the directory, write the jobs that still own at least one output to a fresh `snapshot.jsonl` (temp file + atomic rename), then remove the per-process logs that were folded. The last owner of each path survives even if it failed. Vacuum leaves a log in place, to be reclaimed by a later vacuum, when it is still being appended by a live local process, when it changed after being folded, or when it comes from another host and was written in the last 10 minutes (another host's writer can't be checked). Run it when the ledger is otherwise quiet.
 
 ### 10.4 Restart
 Restart is **mtime-based**, make-style: an output is rebuilt if it is missing or older than any input. The `-force` option rebuilds every target in the goal graph regardless. There are no "restart modes." The performance win at scale is a **run-scoped stat cache**: within one invocation each path is `stat`-ed once and reused (e.g. a shared `ref.fa` referenced by every sample's target is stat-ed once, not per target).
@@ -558,6 +558,12 @@ Each "is this owning job still active?" probe shells out to the scheduler and is
 
 ### 10.6 Concurrency
 The ledger takes **no lock**. Each process appends only to its own file, so concurrent runs sharing one ledger directory simply each write a separate file; reads fold them together (§10.2). A reader loads the directory once at open time, so a peer's records written during a run are seen on the next open, not mid-run — at worst this resubmits an already-queued job (a performance hiccup), never corruption. There is no `unlock` subcommand: with no lock there is never anything to clear.
+
+**Use one submit host per ledger at a time.** Runs from several hosts at once are not corrupted, but two things can go wrong:
+- **Clock skew:** last-write-wins is ordered by each writer's clock, so if hosts disagree, an older submission can win ownership.
+- **Vacuum and other hosts:** vacuum can't tell whether another host's writer is still running (the 10-minute rule above is a best effort).
+
+A failed write (disk full, quota) ends that process's log file; its next record starts a new file, so a torn line never takes later records with it.
 
 ---
 

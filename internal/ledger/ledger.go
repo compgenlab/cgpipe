@@ -28,6 +28,11 @@ const snapshotName = "snapshot.jsonl"
 // above any realistic job body; a longer line is treated as corrupt and skipped.
 const maxLine = 16 * 1024 * 1024
 
+// vacuumGrace is how recently a log may have changed and still be left in place
+// by Vacuum: a log written in the last few minutes may belong to a run that is
+// still submitting (perhaps from another host, which Vacuum can't check).
+const vacuumGrace = 10 * time.Minute
+
 // Ledger is a handle to a single ledger directory. A directory of append-only
 // JSONL files; each writer process appends to its own file, so writers never
 // share a file and no cross-process lock is taken (see doc.go). Safe for
@@ -42,6 +47,7 @@ type Ledger struct {
 	ro   bool
 	host string
 	pid  int
+	cwd  string // the directory relative paths are resolved against (OwnerOf, Rel)
 }
 
 // Job is one recorded submission. The json tags define the on-disk record shape.
@@ -118,16 +124,55 @@ type ownerEntry struct {
 }
 
 // apply folds one record into the state, keeping the latest by ordering key.
+// Outputs are owned by absolute path (resolved against the record's working
+// directory), so two projects that share one ledger and each write
+// `out/s1.bam` own two different files.
 func (st *state) apply(r record) {
 	o := r.ord()
 	if e, ok := st.jobs[r.JobID]; !ok || o.after(e.ord) {
 		st.jobs[r.JobID] = jobEntry{job: r.Job, ord: o}
 	}
 	for _, p := range r.Outputs {
-		if e, ok := st.owner[p]; !ok || o.after(e.ord) {
-			st.owner[p] = ownerEntry{jobID: r.JobID, ord: o}
+		k := Abs(r.WorkingDir, p)
+		if e, ok := st.owner[k]; !ok || o.after(e.ord) {
+			st.owner[k] = ownerEntry{jobID: r.JobID, ord: o}
 		}
 	}
+}
+
+// Abs resolves an output path recorded by a job that ran in wd. An absolute
+// path is cleaned; a relative one is joined to wd. With no wd (a record that
+// predates working directories), the path is returned cleaned but relative.
+// Symlinks are not resolved: one file reached by two paths is two outputs.
+func Abs(wd, p string) string {
+	if filepath.IsAbs(p) || wd == "" {
+		return filepath.Clean(p)
+	}
+	return filepath.Join(wd, p)
+}
+
+// SetDir sets the directory that relative paths given to OwnerOf (and shown by
+// Rel) are resolved against. It defaults to the process's working directory;
+// a runner whose jobs run elsewhere sets it to that directory, the same one it
+// records as each job's WorkingDir.
+func (l *Ledger) SetDir(dir string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if a, err := filepath.Abs(dir); err == nil {
+		l.cwd = a
+	}
+}
+
+// Rel shows an owned path relative to this handle's directory when it lies
+// under it (so a single-project ledger reads as before), else absolute.
+func (l *Ledger) Rel(p string) string {
+	if l.cwd == "" || !filepath.IsAbs(p) {
+		return p
+	}
+	if r, err := filepath.Rel(l.cwd, p); err == nil && r != ".." && !strings.HasPrefix(r, ".."+string(filepath.Separator)) {
+		return r
+	}
+	return p
 }
 
 // Open opens (creating the directory if needed) the ledger at path for writing.
@@ -144,7 +189,8 @@ func Open(path string) (*Ledger, error) {
 	if host == "" {
 		host = "localhost"
 	}
-	return &Ledger{dir: path, st: st, host: host, pid: os.Getpid()}, nil
+	cwd, _ := os.Getwd()
+	return &Ledger{dir: path, st: st, host: host, pid: os.Getpid(), cwd: cwd}, nil
 }
 
 // OpenRead opens the ledger read-only. It folds the directory once into memory;
@@ -161,7 +207,8 @@ func OpenRead(path string) (*Ledger, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Ledger{dir: path, st: st, ro: true}, nil
+	cwd, _ := os.Getwd()
+	return &Ledger{dir: path, st: st, ro: true, cwd: cwd}, nil
 }
 
 // Close closes this process's append file (if any). The folded view is dropped.
@@ -228,24 +275,33 @@ func foldFile(st *state, path string) error {
 		return err
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), maxLine)
+	rd := bufio.NewReaderSize(f, 64*1024)
 	var ok, bad int
-	for sc.Scan() {
-		line := sc.Bytes()
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
+	for {
+		// Read whole lines of any length, so one over-long or corrupt line is
+		// skipped by itself instead of ending the read of the whole file.
+		line, err := rd.ReadBytes('\n')
+		if len(bytes.TrimSpace(line)) > 0 {
+			var r record
+			if len(line) > maxLine || json.Unmarshal(line, &r) != nil {
+				bad++ // a partial/corrupt line (e.g. torn by a crash)
+			} else {
+				st.apply(r)
+				ok++
+			}
 		}
-		var r record
-		if err := json.Unmarshal(line, &r); err != nil {
-			bad++
-			continue // tolerate a partial/corrupt line
+		if err == io.EOF {
+			break
 		}
-		st.apply(r)
-		ok++
+		if err != nil {
+			return fmt.Errorf("ledger %s: %w", path, err)
+		}
+	}
+	if bad > 0 {
+		debug.Logf(1, "ledger: %s — skipped %d unreadable record(s)", filepath.Base(path), bad)
 	}
 	debug.Logf(4, "ledger: %s — %d record(s), %d skipped", filepath.Base(path), ok, bad)
-	return nil // ignore scanner errors (an over-long final line is treated as torn)
+	return nil
 }
 
 // fileCounter disambiguates append-file names created within one process.
@@ -280,10 +336,16 @@ func (l *Ledger) Record(j Job) error {
 		return err
 	}
 	b = append(b, '\n')
-	if _, err := l.f.Write(b); err != nil {
-		return err
+	_, err = l.f.Write(b)
+	if err == nil {
+		err = l.f.Sync()
 	}
-	if err := l.f.Sync(); err != nil {
+	if err != nil {
+		// The write may have left a partial line. Stop appending to this file,
+		// so the next record starts a new one instead of being glued onto the
+		// torn line (which would make both unreadable).
+		l.f.Close()
+		l.f = nil
 		return err
 	}
 	l.st.apply(r)
@@ -291,11 +353,17 @@ func (l *Ledger) Record(j Job) error {
 }
 
 // OwnerOf returns the job id that currently owns (last produced) path, if any.
+// A relative path is resolved against the directory the ledger was opened from.
 func (l *Ledger) OwnerOf(path string) (string, bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if e, ok := l.st.owner[path]; ok {
+	if e, ok := l.st.owner[Abs(l.cwd, path)]; ok {
 		return e.jobID, true, nil
+	}
+	if !filepath.IsAbs(path) { // a record that predates working directories
+		if e, ok := l.st.owner[filepath.Clean(path)]; ok {
+			return e.jobID, true, nil
+		}
 	}
 	return "", false, nil
 }
@@ -325,6 +393,14 @@ func (l *Ledger) Vacuum() error {
 	if err != nil {
 		return err
 	}
+	// Remember each log's size and mtime as of the fold: a log that changes after
+	// this point has records the snapshot doesn't hold, so it must be kept.
+	seen := map[string]os.FileInfo{}
+	for _, e := range entries {
+		if info, err := e.Info(); err == nil {
+			seen[e.Name()] = info
+		}
+	}
 	// Fold a fresh, authoritative view from disk (includes other processes).
 	st, err := load(l.dir)
 	if err != nil {
@@ -344,9 +420,15 @@ func (l *Ledger) Vacuum() error {
 	}
 	sort.Slice(ids, func(i, j int) bool { return lessJob(st.jobs[ids[i]].job, st.jobs[ids[j]].job) })
 
-	tmp := filepath.Join(l.dir, snapshotName+".tmp")
-	tf, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	// A unique temp name, so two vacuums at once can't write into one file.
+	tf, err := os.CreateTemp(l.dir, snapshotName+".tmp-*")
 	if err != nil {
+		return err
+	}
+	tmp := tf.Name()
+	if err := tf.Chmod(0o644); err != nil {
+		tf.Close()
+		os.Remove(tmp)
 		return err
 	}
 	w := bufio.NewWriter(tf)
@@ -394,10 +476,10 @@ func (l *Ledger) Vacuum() error {
 	// aren't in `entries`, so they are safe by construction.
 	for _, e := range entries {
 		n := e.Name()
-		if n == snapshotName || n == snapshotName+".tmp" || !strings.HasSuffix(n, ".jsonl") {
+		if n == snapshotName || !strings.HasSuffix(n, ".jsonl") {
 			continue
 		}
-		if logIsLiveLocal(n, l.host) {
+		if logIsLiveLocal(n, l.host) || !safeToRemove(filepath.Join(l.dir, n), seen[n], !logIsLocal(n, l.host)) {
 			continue
 		}
 		os.Remove(filepath.Join(l.dir, n))
@@ -606,6 +688,31 @@ func parseLogName(name string) (host string, pid int, ok bool) {
 		return "", 0, false
 	}
 	return strings.Join(parts[:len(parts)-3], "-"), p, true
+}
+
+// safeToRemove reports whether Vacuum may delete a folded log: it hasn't
+// changed since the fold (folded is its state then). For a log written on
+// another host (remote), whose writer can't be checked for liveness by pid, it
+// also must not have been written in the last vacuumGrace: recent activity is
+// the best signal that the writer may still append.
+func safeToRemove(path string, folded os.FileInfo, remote bool) bool {
+	if folded == nil {
+		return false
+	}
+	now, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	if now.Size() != folded.Size() || !now.ModTime().Equal(folded.ModTime()) {
+		return false
+	}
+	return !remote || time.Since(now.ModTime()) >= vacuumGrace
+}
+
+// logIsLocal reports whether a log file name was written on this host.
+func logIsLocal(name, myHost string) bool {
+	host, _, ok := parseLogName(name)
+	return ok && host == sanitize(myHost)
 }
 
 // logIsLiveLocal reports whether name belongs to a still-running process on this

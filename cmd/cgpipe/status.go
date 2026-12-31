@@ -75,7 +75,8 @@ type jobStatusJSON struct {
 type statusTarget struct {
 	id      string
 	job     ledger.Job
-	outputs []string
+	outputs []string // as shown: relative to the cwd when under it
+	paths   []string // the same outputs, absolute (for checking them on disk)
 }
 
 // runStatus handles `cgp status [--json] [-r RUNNER] [--ledger <dir>] [JOBID ...]`.
@@ -205,13 +206,17 @@ func statusTargets(lg *ledger.Ledger, jobIDs []string) []statusTarget {
 		targets := make([]statusTarget, 0, len(jobIDs))
 		for _, id := range jobIDs {
 			j := byID[id]
-			targets = append(targets, statusTarget{id: id, job: j, outputs: j.Outputs})
+			paths := make([]string, len(j.Outputs))
+			for i, o := range j.Outputs {
+				paths[i] = ledger.Abs(j.WorkingDir, o)
+			}
+			targets = append(targets, statusTarget{id: id, job: j, outputs: j.Outputs, paths: paths})
 		}
 		return targets
 	}
 
 	outsByID := map[string][]string{}
-	for out, id := range lg.Owners() {
+	for out, id := range lg.Owners() { // absolute paths
 		outsByID[id] = append(outsByID[id], out)
 	}
 	for _, outs := range outsByID {
@@ -220,7 +225,11 @@ func statusTargets(lg *ledger.Ledger, jobIDs []string) []statusTarget {
 	targets := make([]statusTarget, 0, len(outsByID))
 	for _, j := range ordered { // Jobs() order: submit time, then id
 		if outs, ok := outsByID[j.JobID]; ok {
-			targets = append(targets, statusTarget{id: j.JobID, job: j, outputs: outs})
+			shown := make([]string, len(outs))
+			for i, o := range outs {
+				shown[i] = lg.Rel(o)
+			}
+			targets = append(targets, statusTarget{id: j.JobID, job: j, outputs: shown, paths: outs})
 			delete(outsByID, j.JobID)
 		}
 	}
@@ -231,7 +240,12 @@ func statusTargets(lg *ledger.Ledger, jobIDs []string) []statusTarget {
 	}
 	sort.Strings(leftover)
 	for _, id := range leftover {
-		targets = append(targets, statusTarget{id: id, outputs: outsByID[id]})
+		outs := outsByID[id]
+		shown := make([]string, len(outs))
+		for i, o := range outs {
+			shown[i] = lg.Rel(o)
+		}
+		targets = append(targets, statusTarget{id: id, outputs: shown, paths: outs})
 	}
 	return targets
 }
@@ -288,7 +302,7 @@ func buildJobStatus(t statusTarget, d sched.JobDetail, ok bool) jobStatusJSON {
 		js.StdoutPath = d.StdoutPath
 		js.StderrPath = d.StderrPath
 	} else {
-		js.State = reconcileAgedOut(submit, t.outputs)
+		js.State = reconcileAgedOut(submit, t.paths)
 	}
 	js.SubmitTime = rfc3339(submit)
 	return js
