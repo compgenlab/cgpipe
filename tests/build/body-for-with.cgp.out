@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ---- out.txt ----
+
+echo "1: s1"
+echo "2: s2"
+echo "3: s3"
+
+

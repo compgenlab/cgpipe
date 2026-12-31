@@ -126,6 +126,11 @@ func (ip *interp) expandTemplate(raw string, mode tmplMode) ([]string, error) {
 			}
 			buf.WriteString(s)
 			i = i + 2 + end + 1
+		case c == '$' && strings.HasPrefix(raw[i:], "$(("):
+			// $((…)) is shell arithmetic, not a $(…) command: pass the opener
+			// through and let the rest (with any ${…} resolved) follow as text.
+			buf.WriteString("$((")
+			i += 3
 		case c == '$' && i+1 < len(raw) && raw[i+1] == '(':
 			end := parenSpan(raw[i+2:])
 			if end < 0 {

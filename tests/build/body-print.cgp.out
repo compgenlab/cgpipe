@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ---- out.txt ----
+
+echo start
+echo sample s1
+echo sample s2
+echo end
+
+

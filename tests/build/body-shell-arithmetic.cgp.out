@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# ---- out.txt ----
+
+echo $(( 1 + 2 ))
+echo $(( 3 * 2 ))
+echo "$(($n + 1))"
+
+

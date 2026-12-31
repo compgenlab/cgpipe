@@ -222,6 +222,8 @@ Everything else is shell, passed through after leading-whitespace stripping. The
 
 A body is **raw shell, not a cgpipe string literal**, so its escape rule differs from [§4.3](#43-string-substitution): only `\$` and `\@` are special — they suppress the cgpipe sigils, so `\${HOME}` and `\$HOME` keep their `$` for the shell, and `\$(cmd)` defers command substitution to job runtime instead of running at render time. Every other backslash is shell text and passes through verbatim (`echo "x\"y"` stays `echo "x\"y"`).
 
+Shell arithmetic `$((…))` is not a render-time `$(…)` command: it passes through to the job's shell, with any `${…}` inside it resolved first (`echo $(( ${n} * 2 ))` renders as `echo $(( 3 * 2 ))`).
+
 ### 6.2 Directives and the `--` separator
 A target body may begin with a **directive block** that sets per-job settings, separated from the shell by a line containing only `--`:
 
@@ -248,7 +250,7 @@ A target body may begin with a **directive block** that sets per-job settings, s
     bwa mem -t ${job.procs} ${if rg; "-R " + rg} ${ref} ${reads} > ${output}
 
 ### 6.4 In-body control flow (`%` lines)
-For control flow that must wrap *shell* lines (loops/conditionals that emit shell), a line whose first non-whitespace character is `%` is a **cgpipe code line**. The rule is simply: **`%` at line start ⇒ cgpipe; otherwise ⇒ shell.** `%`-lines use the same brace syntax as anywhere else — there is no `done`/`endif`:
+For control flow that must wrap *shell* lines (loops/conditionals that emit shell), a line whose first non-whitespace character is `%` is a **cgpipe code line**. The rule is simply: **`%` at line start ⇒ cgpipe; otherwise ⇒ shell.** `%`-lines use the same brace syntax as anywhere else — `% } elif cond {`, `% } else {`, `% for x in xs with i {` — and there is no `done`/`endif`:
 
     : ${out} @{tmpfiles} {{
         if [ -e ${out} ]; then
@@ -262,7 +264,7 @@ For control flow that must wrap *shell* lines (loops/conditionals that emit shel
         fi
     }}
 
-The non-`%` lines between `% for … {` and `% }` are shell, emitted once per loop iteration with `${…}` resolved each time. (`%` as a control-line marker is distinct from `%` wildcards, which appear only in target declaration lines — see [§7.3](#73-wildcards).)
+The non-`%` lines between `% for … {` and `% }` are shell, emitted once per loop iteration with `${…}` resolved each time. As in cgpipe code, `} else if` is an error (write `} elif`). A `print` on a `%` line appends its output to the rendered script. (`%` as a control-line marker is distinct from `%` wildcards, which appear only in target declaration lines — see [§7.3](#73-wildcards).)
 
 A `%` statement whose expression has an open `(` or `[` continues onto the following `%` lines until the brackets balance (per [§1.1](#11-source-and-encoding)), so a list or call on `%` lines may span lines; consecutive `% for`/`% if` headers each open their own block.
 

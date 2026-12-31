@@ -1,0 +1,10 @@
+# §6.4 Inside a body, as in cgpipe code, the chained form is `} elif cond {`.
+# `} else if …` is an error that says so, rather than being read as `} else {`.
+# See body-else-if-error.cgp.rc (1) and .cgp.err.
+out.txt: {{
+% if false {
+    echo A
+% } else if false {
+    echo B
+% }
+}}

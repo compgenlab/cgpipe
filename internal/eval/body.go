@@ -14,6 +14,9 @@ import (
 // snippetRe matches a body line that is a lone @name snippet invocation.
 var snippetRe = regexp.MustCompile(`^@([A-Za-z_][A-Za-z0-9_]*)$`)
 
+// forWithRe splits a `% for x in EXPR with i` iterator into EXPR and i.
+var forWithRe = regexp.MustCompile(`^(.*\S)\s+with\s+([A-Za-z_][A-Za-z0-9_]*)$`)
+
 // RenderTarget renders a target's shell body to executable script text,
 // including the global @pre / @post wrappers (for non-reserved targets). The
 // per-target ${input} / ${output} / ${stem} variables are made available.
@@ -311,6 +314,7 @@ type shellNode struct{ line string }
 type stmtNode struct{ src string } // a bare cgpipe statement on a % line
 type forNode struct {
 	varName string
+	idxName string   // `with i`: 1-based loop counter (for…in only); "" if absent
 	iter    ast.Expr // nil for while-form
 	cond    ast.Expr // set for while-form
 	body    []bodyNode
@@ -423,19 +427,26 @@ func parseBlockNodes(lines []string, idx *int) (nodes []bodyNode, stop string, e
 					return nil, "", err
 				}
 				n.blocks = append(n.blocks, body)
+				// The closer is `}`, `} elif cond {` or `} else {`, as in cgpipe
+				// code (§5.1). Anything else after the `}` is an error: in
+				// particular `} else if` is not `} else`.
+				after := strings.TrimSpace(strings.TrimPrefix(st, "}"))
+				word, rest, _ := strings.Cut(after, " ")
 				switch {
 				case st == "}":
 					*idx++
 					nodes = append(nodes, n)
-				case strings.HasPrefix(st, "} elif "):
-					c, err := parseExprFromHeader(st[len("} elif "):])
+				case word == "elif":
+					c, err := parseExprFromHeader(rest)
 					if err != nil {
 						return nil, "", err
 					}
 					n.conds = append(n.conds, c)
 					*idx++
 					continue
-				case strings.HasPrefix(st, "} else"):
+				case strings.HasPrefix(after, "else if ") || after == "else if":
+					return nil, "", fmt.Errorf("%% %s: use `} elif cond {` to chain a condition", st)
+				case after == "else {" || after == "else" || after == "else{":
 					*idx++
 					els, st2, err := parseBlockNodes(lines, idx)
 					if err != nil {
@@ -447,8 +458,10 @@ func parseBlockNodes(lines []string, idx *int) (nodes []bodyNode, stop string, e
 					*idx++
 					n.els = els
 					nodes = append(nodes, n)
-				default:
+				case st == "":
 					return nil, "", fmt.Errorf("unclosed '%% if' block")
+				default:
+					return nil, "", fmt.Errorf("%% %s: expected `}`, `} elif cond {` or `} else {`", st)
 				}
 				break
 			}
@@ -481,7 +494,11 @@ func parseForHeader(ctrl string) (*forNode, error) {
 	fn := &forNode{}
 	if i := strings.Index(rest, " in "); i >= 0 {
 		fn.varName = strings.TrimSpace(rest[:i])
-		e, err := parser.ParseExpr(strings.TrimSpace(rest[i+len(" in "):]))
+		iter := strings.TrimSpace(rest[i+len(" in "):])
+		if m := forWithRe.FindStringSubmatch(iter); m != nil {
+			iter, fn.idxName = m[1], m[2]
+		}
+		e, err := parser.ParseExpr(iter)
 		if err != nil {
 			return nil, err
 		}
@@ -534,7 +551,16 @@ func (ip *interp) renderNodes(nodes []bodyNode, out *[]string) error {
 			if err != nil {
 				return err
 			}
-			if err := ip.execStmts(f.Stmts); err != nil {
+			// `print` on a % line appends to the rendered script (§5.2).
+			var printed strings.Builder
+			saved := ip.out
+			ip.out = &printed
+			err = ip.execStmts(f.Stmts)
+			ip.out = saved
+			if printed.Len() > 0 {
+				*out = append(*out, strings.Split(strings.TrimSuffix(printed.String(), "\n"), "\n")...)
+			}
+			if err != nil {
 				return err
 			}
 		case *forNode:
@@ -547,9 +573,12 @@ func (ip *interp) renderNodes(nodes []bodyNode, out *[]string) error {
 				if !ok {
 					return fmt.Errorf("%% for…in requires a list or range, got %s", v.typeName())
 				}
-				for _, e := range items {
+				for i, e := range items {
 					pop := ip.pushScope()
 					ip.sc.set(x.varName, e)
+					if x.idxName != "" {
+						ip.sc.set(x.idxName, IntVal(i+1))
+					}
 					err := ip.renderNodes(x.body, out)
 					pop()
 					if err != nil {
