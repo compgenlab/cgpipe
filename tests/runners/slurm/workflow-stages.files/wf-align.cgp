@@ -1,0 +1,5 @@
+bam = "${sample}.bam"
+export bam = "${sample}.bam"
+${bam}: ${sample}.fq {{
+    align ${input} > ${output}
+}}

@@ -62,10 +62,11 @@ disk yet, cgpipe looks the path up in the ledger. If its owning job is still act
 or submitting a duplicate.
 
 So re-running a pipeline before it has finished is safe: already-submitted outputs
-are reused, and new downstream work attaches to them. The same mechanism lets a
-later workflow [stage](12-Workflows.md) wait on a file an earlier stage's jobs are
-still queued to produce. (Under the shell runner every job has already completed
-and the file exists, so the lookup is unnecessary.)
+are reused, and new downstream work attaches to them. The same goes for re-running
+a [workflow](12-Workflows.md) whose earlier stages' jobs are still queued. (Within
+one workflow invocation, stages are linked directly and need no ledger. Under the
+shell runner every job has already completed and the file exists, so the lookup is
+unnecessary.)
 
 A second run that finds an output still owned by an active job reports the reuse
 rather than resubmitting:
